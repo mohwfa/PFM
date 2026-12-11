@@ -83,10 +83,16 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           if (-not (Test-Path $iscc)) { throw "تعذر تثبيت Inno Setup" }
           "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          try {
-            Invoke-WebRequest "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/Arabic.isl" -OutFile installer/Arabic.isl
-            "Arabic.isl: OK"
-          } catch { "تعذر تنزيل الترجمة العربية؛ سيكون ملف التثبيت بالإنجليزية" }
+          # الترجمة العربية رسمية في Inno Setup: نستخدم النسخة المرفقة به، أو ننزّلها إن لم تكن موجودة
+          $bundled = Join-Path (Split-Path $iscc) "Languages\Arabic.isl"
+          if (Test-Path $bundled) { Copy-Item $bundled installer/Arabic.isl; "Arabic.isl: من Inno Setup" }
+          else {
+            try {
+              Invoke-WebRequest "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Arabic.isl" -OutFile installer/Arabic.isl
+              "Arabic.isl: تم التنزيل"
+            } catch { "::warning::تعذر الحصول على الترجمة العربية؛ سيكون ملف التثبيت بالإنجليزية" }
+          }
+          & $iscc /? 2>&1 | Select-Object -First 1
 
       - name: بناء ملف التثبيت PFM-Setup.exe
         run: |
