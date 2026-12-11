@@ -4,7 +4,7 @@
 "use strict";
 
 const APP_NAME = "المدير المالي الشخصي";
-const VERSION = "1.1";
+const VERSION = "1.2";
 const BACKUP_DAYS = 14;   // التذكير بالنسخ الاحتياطي بعد هذه المدة
 const SNOOZE_DAYS = 3;    // «ذكّرني لاحقاً»
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
@@ -69,6 +69,32 @@ const LATER_COLUMNS = [
   ["recurring", "total_count", "INTEGER"], ["recurring", "done_count", "INTEGER NOT NULL DEFAULT 0"],
   ["recurring", "account_id", "INTEGER"], ["projects", "completed_date", "TEXT"],
 ];
+
+/* ---------- المزامنة (الدمج الذكي) — مطابقة لبرنامج الكمبيوتر */
+const SYNC_TABLES = {
+  accounts: "name", categories: "name", subcategories: "category_id || '|' || name", projects: "name", assets: "name",
+  recurring: "kind || '|' || amount || '|' || day || '|' || start_month",
+  expenses: "date || '|' || amount || '|' || category_id", income: "date || '|' || amount || '|' || source",
+  transfers: "date || '|' || amount || '|' || from_id || '|' || to_id",
+  asset_tx: "asset_id || '|' || date || '|' || type || '|' || qty || '|' || amount",
+  asset_prices: "asset_id || '|' || date || '|' || price",
+  loans: "direction || '|' || person || '|' || date || '|' || amount", loan_payments: "loan_id || '|' || date || '|' || amount",
+};
+const SYNC_FKS = {
+  subcategories: { category_id: "categories" },
+  recurring: { category_id: "categories", sub_id: "subcategories", account_id: "accounts" },
+  expenses: { category_id: "categories", sub_id: "subcategories", project_id: "projects", account_id: "accounts", recurring_id: "recurring" },
+  income: { account_id: "accounts", recurring_id: "recurring" },
+  transfers: { from_id: "accounts", to_id: "accounts" },
+  asset_tx: { asset_id: "assets", account_id: "accounts" }, asset_prices: { asset_id: "assets" },
+  loans: { account_id: "accounts" }, loan_payments: { loan_id: "loans", account_id: "accounts" },
+};
+const SYNC_REQUIRED = new Set(["subcategories.category_id", "expenses.category_id", "transfers.from_id", "transfers.to_id",
+  "asset_tx.asset_id", "asset_prices.asset_id", "loan_payments.loan_id"]);
+const SYNC_NATURAL = { accounts: ["name"], categories: ["name"], subcategories: ["category_id", "name"], projects: ["name"], assets: ["name"] };
+const SQL_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+const LEGACY_TIME = "2000-01-01T00:00:00.000Z";
+const utcNow = () => new Date().toISOString();
 
 let SQL, db;
 const state = { tab: "home", month: "", txFilter: "all", lockedAt: 0 };
@@ -174,6 +200,115 @@ function migrate() {
   const aid = defaultAccount();
   for (const t of ["expenses", "income", "recurring"]) run(`UPDATE ${t} SET account_id=? WHERE account_id IS NULL`, [aid]);
   if (!getSetting("mobile_first_use")) setSetting("mobile_first_use", todayISO());
+  setupSync();
+}
+
+/* معرّف فريد ووقت تعديل لكل سجل وسجل للمحذوفات، عبر محفّزات داخل القاعدة (مطابقة لبرنامج الكمبيوتر) */
+function setupSync() {
+  db.exec(`CREATE TABLE IF NOT EXISTS deleted (uid TEXT PRIMARY KEY, tbl TEXT NOT NULL, deleted_at TEXT NOT NULL);
+           CREATE TABLE IF NOT EXISTS sync_flag (v INTEGER NOT NULL);`);
+  if (!val("SELECT 1 FROM sync_flag")) run("INSERT INTO sync_flag(v) VALUES (0)");
+  run("UPDATE sync_flag SET v=1");
+  for (const [t, sig] of Object.entries(SYNC_TABLES)) {
+    const cols = q(`PRAGMA table_info(${t})`).map(r => r[1]);
+    if (!cols.includes("uid")) run(`ALTER TABLE ${t} ADD COLUMN uid TEXT`);
+    if (!cols.includes("updated_at")) run(`ALTER TABLE ${t} ADD COLUMN updated_at TEXT`);
+    run(`UPDATE ${t} SET uid = 'L:${t}:' || id || ':' || hex(ifnull(${sig}, '')) WHERE uid IS NULL`);
+    run(`UPDATE ${t} SET updated_at = ? WHERE updated_at IS NULL`, [LEGACY_TIME]);
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_${t}_uid ON ${t}(uid);
+      CREATE TRIGGER IF NOT EXISTS sync_${t}_ins AFTER INSERT ON ${t} WHEN NEW.uid IS NULL BEGIN
+        UPDATE ${t} SET uid = lower(hex(randomblob(16))), updated_at = ${SQL_NOW} WHERE rowid = NEW.rowid;
+      END;
+      CREATE TRIGGER IF NOT EXISTS sync_${t}_upd AFTER UPDATE ON ${t}
+        WHEN (SELECT v FROM sync_flag) = 0 AND NEW.updated_at IS OLD.updated_at BEGIN
+        UPDATE ${t} SET updated_at = ${SQL_NOW} WHERE rowid = NEW.rowid;
+      END;
+      CREATE TRIGGER IF NOT EXISTS sync_${t}_del AFTER DELETE ON ${t}
+        WHEN (SELECT v FROM sync_flag) = 0 AND OLD.uid IS NOT NULL BEGIN
+        INSERT OR REPLACE INTO deleted(uid, tbl, deleted_at) VALUES (OLD.uid, '${t}', ${SQL_NOW});
+      END;`);
+  }
+  run("UPDATE sync_flag SET v=0");
+}
+
+/* دمج قاعدة أخرى (R) في القاعدة الحالية: يضيف الجديد، ويعتمد الأحدث تعديلاً، ويطبّق المحذوفات */
+function mergeFrom(R) {
+  const rq = (sql, p = []) => { const st = R.prepare(sql); st.bind(p); const out = []; while (st.step()) out.push(st.get()); st.free(); return out; };
+  const colsOf = (fn, t) => fn(`PRAGMA table_info(${t})`).map(r => r[1]);
+  const stats = {};
+  run("UPDATE sync_flag SET v=1");
+  try {
+    const dels = new Map(q("SELECT uid, tbl, deleted_at FROM deleted").map(([u, t, a]) => [u, [t, a]]));
+    for (const [uid, tbl, at] of rq("SELECT uid, tbl, deleted_at FROM deleted"))
+      if (SYNC_TABLES[tbl] && (!dels.has(uid) || at > dels.get(uid)[1])) {
+        dels.set(uid, [tbl, at]);
+        run("INSERT OR REPLACE INTO deleted(uid, tbl, deleted_at) VALUES (?,?,?)", [uid, tbl, at]);
+      }
+    const idmap = {};
+    for (const t of Object.keys(SYNC_TABLES)) {
+      stats[t] = [0, 0, 0];
+      const lcols = colsOf(q, t);
+      const common = colsOf(rq, t).filter(c => lcols.includes(c) && c !== "id");
+      idmap[t] = new Map();
+      for (const row of rq(`SELECT id, ${common.join(", ")} FROM ${t}`)) {
+        const rid = row[0], v = {};
+        common.forEach((c, i) => v[c] = row[i + 1]);
+        const uid = v.uid, upd = v.updated_at || "";
+        if (dels.has(uid) && dels.get(uid)[1] >= upd) continue;
+        let skip = false;
+        for (const [col, parent] of Object.entries(SYNC_FKS[t] || {})) {
+          if (v[col] == null) continue;
+          const mapped = idmap[parent].get(v[col]);
+          if (mapped == null && SYNC_REQUIRED.has(`${t}.${col}`)) { skip = true; break; }
+          v[col] = mapped ?? null;
+        }
+        if (skip) continue;
+        let loc = q1(`SELECT id, updated_at FROM ${t} WHERE uid=?`, [uid]);
+        if (!loc && SYNC_NATURAL[t])
+          loc = q1(`SELECT id, updated_at FROM ${t} WHERE ` + SYNC_NATURAL[t].map(k => `${k} IS ?`).join(" AND "), SYNC_NATURAL[t].map(k => v[k]));
+        if (loc) {
+          idmap[t].set(rid, loc[0]);
+          if (upd > (loc[1] || "")) {
+            const sets = common.filter(c => c !== "uid");
+            try { run(`UPDATE ${t} SET ${sets.map(c => c + "=?").join(", ")} WHERE id=?`, [...sets.map(c => v[c]), loc[0]]); stats[t][1]++; }
+            catch (e) { /* تعارض في اسم فريد: نُبقي النسخة المحلية */ }
+          }
+          if (t === "recurring") {   // لا تُسجَّل الأشهر نفسها مرتين
+            run("UPDATE recurring SET last_month = max(ifnull(last_month,''), ?), done_count = max(done_count, ?) WHERE id=?",
+                [v.last_month || "", v.done_count || 0, loc[0]]);
+            run("UPDATE recurring SET last_month = NULL WHERE id=? AND last_month = ''", [loc[0]]);
+          }
+        } else {
+          try {
+            run(`INSERT INTO ${t}(${common.join(", ")}) VALUES (${common.map(() => "?").join(", ")})`, common.map(c => v[c]));
+            idmap[t].set(rid, val("SELECT last_insert_rowid()")); stats[t][0]++;
+          } catch (e) { /* سجل مكرر بطريقة أخرى: نتجاهله */ }
+        }
+      }
+    }
+    for (const [uid, [tbl, at]] of dels) {
+      const row = q1(`SELECT id, updated_at FROM ${tbl} WHERE uid=?`, [uid]);
+      if (row && (row[1] || "") <= at) {
+        try { run(`DELETE FROM ${tbl} WHERE id=?`, [row[0]]); stats[tbl][2]++; } catch (e) { }
+      }
+    }
+    for (const key of ["currency", "budget"]) {
+      if (!getSetting(key)) { const r = rq("SELECT value FROM settings WHERE key=?", [key])[0]; if (r && r[0]) setSetting(key, r[0]); }
+    }
+  } finally {
+    run("UPDATE sync_flag SET v=0");
+  }
+  return stats;
+}
+function mergeSummary(stats) {
+  const names = { expenses: "مصروفات", income: "دخل", transfers: "تحويلات", asset_tx: "عمليات استثمار", loans: "ديون",
+    loan_payments: "دفعات سداد", recurring: "عمليات متكررة", projects: "مشاريع", categories: "تصنيفات", subcategories: "أصناف",
+    accounts: "حسابات", assets: "أصول", asset_prices: "تحديثات أسعار" };
+  const added = Object.entries(stats).filter(([, s]) => s[0]).map(([t, s]) => `${names[t]}: ${s[0]}`);
+  const upd = Object.values(stats).reduce((a, s) => a + s[1], 0), del = Object.values(stats).reduce((a, s) => a + s[2], 0);
+  return [added.length ? "أُضيف — " + added.join("، ") : "لا توجد سجلات جديدة.",
+          upd ? `عدد السجلات المحدَّثة: ${upd}` : "", del ? `عدد السجلات المحذوفة: ${del}` : ""].filter(Boolean).join("<br>");
 }
 
 /* ---------- التذكير بالنسخ الاحتياطي */
@@ -214,17 +349,20 @@ function applyRecurring() {
     const [id, kind, amount, cid, sid, nec, source, note, day, start, last, active, total, done] = r;
     const acc = r[14] || defaultAccount();
     if (!active || (total && done >= total)) continue;
+    const ruid = val("SELECT uid FROM recurring WHERE id=?", [id]);
     let ym = last ? ymAdd(last, 1) : start, newLast = last, n = done;
     while (ym <= cur && !(total && n >= total)) {
       const [y, m] = ym.split("-").map(Number);
       const d = `${ym}-${pad(Math.min(day, new Date(y, m, 0).getDate()))}`;
       if (d > today) break;
       const txt = total ? `${note || ""} (قسط ${n + 1} من ${total})`.trim() : note;
+      const uid = `R:${ruid}:${ym}`;   // معرّف ثابت: إذا سجّلها الكمبيوتر أيضاً لا تتكرر عند الدمج
       if (kind === "income")
-        run("INSERT INTO income(date, amount, source, note, recurring_id, account_id) VALUES (?,?,?,?,?,?)", [d, amount, source, txt, id, acc]);
+        run("INSERT OR IGNORE INTO income(date, amount, source, note, recurring_id, account_id, uid, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            [d, amount, source, txt, id, acc, uid, utcNow()]);
       else
-        run("INSERT INTO expenses(date, amount, category_id, sub_id, necessary, note, recurring_id, account_id) VALUES (?,?,?,?,?,?,?,?)",
-            [d, amount, cid, sid, nec, txt, id, acc]);
+        run("INSERT OR IGNORE INTO expenses(date, amount, category_id, sub_id, necessary, note, recurring_id, account_id, uid, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            [d, amount, cid, sid, nec, txt, id, acc, uid, utcNow()]);
       added++; n++; newLast = ym; ym = ymAdd(ym, 1);
     }
     if (newLast !== last) run("UPDATE recurring SET last_month=?, done_count=? WHERE id=?", [newLast, n, id]);
@@ -465,14 +603,16 @@ function renderSettings() {
         <option value="dark" ${t === "dark" ? "selected" : ""}>داكن</option></select></div>
       <button class="btn primary" data-act="save-settings">حفظ</button></div>
     <div class="card"><h3>النقل مع برنامج الكمبيوتر</h3>
-      <p class="muted" style="margin-top:0">الهاتف والكمبيوتر يستخدمان ملف النسخة الاحتياطية نفسه (.db). الاستيراد <b>يستبدل</b> بيانات الهاتف بالكامل، فاستخدم جهازاً واحداً للإدخال بين كل نقل وآخر.</p>
+      <p class="muted" style="margin-top:0"><b>المزامنة:</b> صدّر من الهاتف وادمج في الكمبيوتر، ثم أنشئ نسخة احتياطية من الكمبيوتر وادمجها هنا. هكذا يحتوي الجهازان كل شيء، ويمكنك التسجيل على أيهما.</p>
       <p class="muted">${(() => { const b = backupStatus(); return b.last
         ? `آخر نسخة احتياطية: ${b.since === 0 ? "اليوم" : b.since === 1 ? "أمس" : `منذ ${b.since} يوماً`} (${b.last})`
         : "لم تُصدَّر نسخة احتياطية من الهاتف بعد."; })()}<br>يذكّرك التطبيق تلقائياً إذا مضى ${BACKUP_DAYS} يوماً دون نسخة احتياطية.</p>
       <button class="btn primary" data-act="export">⬆️ تصدير نسخة احتياطية من الهاتف</button>
-      <button class="btn" data-act="import">⬇️ استيراد نسخة من الكمبيوتر</button>
+      <button class="btn primary" data-act="merge">🔄 دمج نسخة من الكمبيوتر</button>
+      <input type="file" id="merge-file" accept=".db,application/octet-stream,application/x-sqlite3" hidden>
+      <button class="btn" data-act="import" style="font-size:13px">⬇️ استيراد مع الاستبدال الكامل</button>
       <input type="file" id="import-file" accept=".db,application/octet-stream,application/x-sqlite3" hidden>
-      <button class="btn" data-act="undo-import" style="font-size:13px">↩️ استرجاع بيانات الهاتف قبل آخر استيراد</button></div>
+      <button class="btn" data-act="undo-import" style="font-size:13px">↩️ استرجاع بيانات الهاتف قبل آخر دمج أو استيراد</button></div>
     <div class="card"><h3>الأمان</h3>
       ${getSetting("pw_hash") ? `<p class="muted" style="margin-top:0">✅ التطبيق محمي بكلمة مرور.</p>
         <div class="btn-row"><button class="btn" data-act="lock-now">🔒 قفل الآن</button><button class="btn danger" data-act="pw-remove">إزالة كلمة المرور</button></div>`
@@ -642,6 +782,26 @@ async function importDb(file) {
   if (getSetting("pw_hash")) return showLock();
   state.tab = "home"; render(); toast("تم الاستيراد بنجاح ✓");
 }
+async function mergeDb(file) {
+  let other;
+  try {
+    other = new SQL.Database(new Uint8Array(await file.arrayBuffer()));
+    const tables = other.exec("SELECT name FROM sqlite_master WHERE type='table'")[0]?.values.flat() || [];
+    if (!tables.includes("expenses") || !tables.includes("categories")) throw new Error();
+  } catch (e) { if (other) other.close(); return toast("هذا الملف ليس نسخة احتياطية صالحة", true); }
+  if (!confirm("سيُضاف إلى بيانات الهاتف ما ينقصها من هذه النسخة، وتُحدَّث السجلات المعدّلة فيها، وتُحذف المحذوفة منها.\nلن يُحذف شيء آخر.\n(تُحفظ بيانات الهاتف الحالية ويمكنك استرجاعها)\n\nمتابعة؟")) { other.close(); return; }
+  await idbPut("prev", db.export());
+  const mine = db;
+  db = other; migrate(); db = mine;    // نفس البنية والمعرّفات الثابتة للسجلات القديمة
+  let stats;
+  try { stats = mergeFrom(other); }
+  catch (e) { other.close(); console.error(e); return toast("تعذر الدمج: " + esc(e.message || e), true, 6000); }
+  other.close();
+  applyRecurring();
+  await persist();
+  state.tab = "home"; render();
+  toast("تم الدمج ✓<br>" + mergeSummary(stats), false, 7000);
+}
 async function undoImport() {
   const prev = await idbGet("prev");
   if (!prev) return toast("لا توجد بيانات سابقة للاسترجاع", true);
@@ -728,6 +888,7 @@ document.addEventListener("click", async e => {
       toast(`سنذكّرك بعد ${SNOOZE_DAYS} أيام`); break;
     }
     case "import": $("#import-file").click(); break;
+    case "merge": $("#merge-file").click(); break;
     case "undo-import": await undoImport(); break;
     case "lock-now": showLock(); break;
     case "pw-set": openPasswordSheet(); break;
@@ -753,6 +914,7 @@ document.addEventListener("click", async e => {
 });
 document.addEventListener("change", async e => {
   if (e.target.id === "import-file" && e.target.files[0]) { importDb(e.target.files[0]); e.target.value = ""; }
+  if (e.target.id === "merge-file" && e.target.files[0]) { mergeDb(e.target.files[0]); e.target.value = ""; }
   if (e.target.id === "s-theme") {   // تغيير المظهر فور اختياره
     setSetting("mobile_theme", e.target.value); await persist(); applyTheme();
     toast("تم تغيير المظهر ✓");

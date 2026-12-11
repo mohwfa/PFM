@@ -20,7 +20,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 import webbrowser
 import zipfile
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from xml.sax.saxutils import escape as xml_escape
@@ -635,6 +635,49 @@ def build_html(data):
 </body></html>"""
 
 
+# ---------------------------------------------------------------- المزامنة (الدمج الذكي بين الأجهزة)
+# الجداول المتزامنة بترتيب الاعتماد، مع «بصمة» لحساب معرّف ثابت للسجلات القديمة
+# (نفس الحساب في نسخة الهاتف، فيحصل السجل المشترك على المعرّف نفسه في الجهازين).
+SYNC_TABLES = {
+    "accounts": "name",
+    "categories": "name",
+    "subcategories": "category_id || '|' || name",
+    "projects": "name",
+    "assets": "name",
+    "recurring": "kind || '|' || amount || '|' || day || '|' || start_month",
+    "expenses": "date || '|' || amount || '|' || category_id",
+    "income": "date || '|' || amount || '|' || source",
+    "transfers": "date || '|' || amount || '|' || from_id || '|' || to_id",
+    "asset_tx": "asset_id || '|' || date || '|' || type || '|' || qty || '|' || amount",
+    "asset_prices": "asset_id || '|' || date || '|' || price",
+    "loans": "direction || '|' || person || '|' || date || '|' || amount",
+    "loan_payments": "loan_id || '|' || date || '|' || amount",
+}
+SYNC_FKS = {  # العمود: الجدول الأب
+    "subcategories": {"category_id": "categories"},
+    "recurring": {"category_id": "categories", "sub_id": "subcategories", "account_id": "accounts"},
+    "expenses": {"category_id": "categories", "sub_id": "subcategories", "project_id": "projects",
+                 "account_id": "accounts", "recurring_id": "recurring"},
+    "income": {"account_id": "accounts", "recurring_id": "recurring"},
+    "transfers": {"from_id": "accounts", "to_id": "accounts"},
+    "asset_tx": {"asset_id": "assets", "account_id": "accounts"},
+    "asset_prices": {"asset_id": "assets"},
+    "loans": {"account_id": "accounts"},
+    "loan_payments": {"loan_id": "loans", "account_id": "accounts"},
+}
+SYNC_REQUIRED = {("subcategories", "category_id"), ("expenses", "category_id"), ("transfers", "from_id"),
+                 ("transfers", "to_id"), ("asset_tx", "asset_id"), ("asset_prices", "asset_id"),
+                 ("loan_payments", "loan_id")}
+SYNC_NATURAL = {"accounts": ["name"], "categories": ["name"], "subcategories": ["category_id", "name"],
+                "projects": ["name"], "assets": ["name"]}
+SQL_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+LEGACY_TIME = "2000-01-01T00:00:00.000Z"
+
+
+def utc_now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
 # ---------------------------------------------------------------- قاعدة البيانات
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS categories (
@@ -826,7 +869,133 @@ class Database:
         if not c.execute("SELECT 1 FROM categories LIMIT 1").fetchone():
             self.seed()
         self.ensure_default_account()
+        self.setup_sync()
         c.commit()
+
+    def setup_sync(self):
+        """معرّف فريد ووقت تعديل لكل سجل، وسجل للمحذوفات — كله عبر محفّزات (Triggers) داخل القاعدة."""
+        c = self.conn
+        c.executescript("""
+            CREATE TABLE IF NOT EXISTS deleted (uid TEXT PRIMARY KEY, tbl TEXT NOT NULL, deleted_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS sync_flag (v INTEGER NOT NULL);""")
+        if not c.execute("SELECT 1 FROM sync_flag").fetchone():
+            c.execute("INSERT INTO sync_flag(v) VALUES (0)")
+        c.execute("UPDATE sync_flag SET v=1")
+        for t, sig in SYNC_TABLES.items():
+            cols = {r[1] for r in c.execute(f"PRAGMA table_info({t})")}
+            if "uid" not in cols:
+                c.execute(f"ALTER TABLE {t} ADD COLUMN uid TEXT")
+            if "updated_at" not in cols:
+                c.execute(f"ALTER TABLE {t} ADD COLUMN updated_at TEXT")
+            c.execute(f"UPDATE {t} SET uid = 'L:{t}:' || id || ':' || hex(ifnull({sig}, '')) WHERE uid IS NULL")
+            c.execute(f"UPDATE {t} SET updated_at = ? WHERE updated_at IS NULL", (LEGACY_TIME,))
+            c.executescript(f"""
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_{t}_uid ON {t}(uid);
+                CREATE TRIGGER IF NOT EXISTS sync_{t}_ins AFTER INSERT ON {t} WHEN NEW.uid IS NULL BEGIN
+                  UPDATE {t} SET uid = lower(hex(randomblob(16))), updated_at = {SQL_NOW} WHERE rowid = NEW.rowid;
+                END;
+                CREATE TRIGGER IF NOT EXISTS sync_{t}_upd AFTER UPDATE ON {t}
+                  WHEN (SELECT v FROM sync_flag) = 0 AND NEW.updated_at IS OLD.updated_at BEGIN
+                  UPDATE {t} SET updated_at = {SQL_NOW} WHERE rowid = NEW.rowid;
+                END;
+                CREATE TRIGGER IF NOT EXISTS sync_{t}_del AFTER DELETE ON {t}
+                  WHEN (SELECT v FROM sync_flag) = 0 AND OLD.uid IS NOT NULL BEGIN
+                  INSERT OR REPLACE INTO deleted(uid, tbl, deleted_at) VALUES (OLD.uid, '{t}', {SQL_NOW});
+                END;""")
+        c.execute("UPDATE sync_flag SET v=0")
+
+    def merge_from(self, path):
+        """دمج نسخة من جهاز آخر: يضيف الجديد، ويعتمد الأحدث تعديلاً، ويطبّق المحذوفات. لا يحذف شيئاً آخر."""
+        disk = sqlite3.connect(path)
+        try:
+            names = {r[0] for r in disk.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {"expenses", "categories"} <= names:
+                raise ValueError("الملف ليس نسخة احتياطية صالحة لهذا التطبيق.")
+            other = Database.__new__(Database)
+            other.path, other.conn = path, sqlite3.connect(":memory:")
+            disk.backup(other.conn)
+        finally:
+            disk.close()
+        other.migrate()   # نفس البنية والمعرّفات الثابتة للسجلات القديمة
+        R, L = other.conn, self.conn
+        stats = {t: [0, 0, 0] for t in SYNC_TABLES}   # أُضيف، حُدّث، حُذف
+        cols = lambda conn, t: [r[1] for r in conn.execute(f"PRAGMA table_info({t})")]
+        L.execute("UPDATE sync_flag SET v=1")
+        try:
+            dels = {uid: (tbl, at) for uid, tbl, at in L.execute("SELECT uid, tbl, deleted_at FROM deleted")}
+            for uid, tbl, at in R.execute("SELECT uid, tbl, deleted_at FROM deleted"):
+                if tbl in SYNC_TABLES and (uid not in dels or at > dels[uid][1]):
+                    dels[uid] = (tbl, at)
+                    L.execute("INSERT OR REPLACE INTO deleted(uid, tbl, deleted_at) VALUES (?,?,?)", (uid, tbl, at))
+            idmap = {}
+            for t in SYNC_TABLES:
+                lcols = cols(L, t)
+                common = [c for c in cols(R, t) if c in lcols and c != "id"]
+                idmap[t] = {}
+                for row in R.execute(f"SELECT id, {', '.join(common)} FROM {t}").fetchall():
+                    rid, v = row[0], dict(zip(common, row[1:]))
+                    uid, upd = v["uid"], v["updated_at"] or ""
+                    if uid in dels and dels[uid][1] >= upd:
+                        continue
+                    skip = False
+                    for col, parent in SYNC_FKS.get(t, {}).items():
+                        if v.get(col) is not None:
+                            mapped = idmap[parent].get(v[col])
+                            if mapped is None and (t, col) in SYNC_REQUIRED:
+                                skip = True
+                                break
+                            v[col] = mapped
+                    if skip:
+                        continue
+                    loc = L.execute(f"SELECT id, updated_at FROM {t} WHERE uid=?", (uid,)).fetchone()
+                    if not loc and t in SYNC_NATURAL:
+                        keys = SYNC_NATURAL[t]
+                        loc = L.execute(f"SELECT id, updated_at FROM {t} WHERE " + " AND ".join(f"{k} IS ?" for k in keys),
+                                        [v[k] for k in keys]).fetchone()
+                    if loc:
+                        idmap[t][rid] = loc[0]
+                        if upd > (loc[1] or ""):
+                            sets = [c for c in common if c != "uid"]
+                            try:
+                                L.execute(f"UPDATE {t} SET {', '.join(c + '=?' for c in sets)} WHERE id=?",
+                                          [v[c] for c in sets] + [loc[0]])
+                                stats[t][1] += 1
+                            except sqlite3.IntegrityError:
+                                pass
+                        if t == "recurring":   # لا تُسجَّل الأشهر نفسها مرتين: نأخذ الأبعد في الجهازين
+                            L.execute("UPDATE recurring SET last_month = max(ifnull(last_month,''), ?), "
+                                      "done_count = max(done_count, ?) WHERE id=?",
+                                      (v.get("last_month") or "", v.get("done_count") or 0, loc[0]))
+                            L.execute("UPDATE recurring SET last_month = NULL WHERE id=? AND last_month = ''", (loc[0],))
+                    else:
+                        try:
+                            cur = L.execute(f"INSERT INTO {t}({', '.join(common)}) VALUES ({', '.join('?' * len(common))})",
+                                            [v[c] for c in common])
+                            idmap[t][rid] = cur.lastrowid
+                            stats[t][0] += 1
+                        except sqlite3.IntegrityError:
+                            pass
+            for uid, (tbl, at) in dels.items():
+                row = L.execute(f"SELECT id, updated_at FROM {tbl} WHERE uid=?", (uid,)).fetchone()
+                if row and (row[1] or "") <= at:
+                    try:
+                        L.execute(f"DELETE FROM {tbl} WHERE id=?", (row[0],))
+                        stats[tbl][2] += 1
+                    except sqlite3.IntegrityError:
+                        pass
+            for key in ("currency", "budget"):   # الإعدادات الفارغة فقط تُكمَّل من الجهاز الآخر
+                if not self.get_setting(key):
+                    r = R.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+                    if r and r[0]:
+                        L.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)", (key, r[0]))
+        except Exception:
+            L.rollback()
+            raise
+        finally:
+            L.execute("UPDATE sync_flag SET v=0")
+            L.commit()
+            R.close()
+        return stats
 
     def ensure_default_account(self):
         """حساب «النقد» الافتراضي، وربط العمليات القديمة به."""
@@ -1253,6 +1422,7 @@ class Database:
             total, done, acc = r[14], r[15], r[16] or self.default_account()
             if not active or (total and done >= total):
                 continue
+            ruid = self.conn.execute("SELECT uid FROM recurring WHERE id=?", (rid,)).fetchone()[0]
             ym = ym_add(last, 1) if last else start
             new_last, n = last, done
             while ym <= cur and not (total and n >= total):
@@ -1261,15 +1431,18 @@ class Database:
                 if d > today:
                     break
                 txt = f"{note} (قسط {n + 1} من {total})".strip() if total else note
+                # معرّف ثابت (العملية المتكررة + الشهر): إذا سجّلها الجهاز الآخر أيضاً لا تتكرر عند الدمج
+                uid = f"R:{ruid}:{ym}"
                 if kind == "income":
                     self.conn.execute(
-                        "INSERT INTO income(date, amount, source, note, recurring_id, account_id) "
-                        "VALUES (?,?,?,?,?,?)", (d.isoformat(), amount, source, txt, rid, acc))
+                        "INSERT OR IGNORE INTO income(date, amount, source, note, recurring_id, account_id, uid, "
+                        "updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                        (d.isoformat(), amount, source, txt, rid, acc, uid, utc_now()))
                 else:
                     self.conn.execute(
-                        "INSERT INTO expenses(date, amount, category_id, sub_id, necessary, note, "
-                        "recurring_id, account_id) VALUES (?,?,?,?,?,?,?,?)",
-                        (d.isoformat(), amount, cid, sid, nec, txt, rid, acc))
+                        "INSERT OR IGNORE INTO expenses(date, amount, category_id, sub_id, necessary, note, "
+                        "recurring_id, account_id, uid, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (d.isoformat(), amount, cid, sid, nec, txt, rid, acc, uid, utc_now()))
                 added += 1
                 n += 1
                 new_last = ym
@@ -1901,6 +2074,22 @@ def make_canvas(parent, height, func):
     cv.bind("<Configure>", on_resize)
     cv.show = show
     return cv
+
+
+def merge_summary(stats):
+    names = {"expenses": "مصروفات", "income": "دخل", "transfers": "تحويلات", "asset_tx": "عمليات استثمار",
+             "loans": "ديون", "loan_payments": "دفعات سداد", "recurring": "عمليات متكررة", "projects": "مشاريع",
+             "categories": "تصنيفات", "subcategories": "أصناف", "accounts": "حسابات", "assets": "أصول",
+             "asset_prices": "تحديثات أسعار"}
+    added = [f"{names[t]}: {n}" for t, (n, _, _) in stats.items() if n]
+    upd = sum(u for _, u, _ in stats.values())
+    dele = sum(d for _, _, d in stats.values())
+    lines = [("أُضيف — " + "، ".join(added)) if added else "لا توجد سجلات جديدة."]
+    if upd:
+        lines.append(f"عدد السجلات المحدَّثة: {upd}")
+    if dele:
+        lines.append(f"عدد السجلات المحذوفة (حُذفت على الجهاز الآخر): {dele}")
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- التطبيق
@@ -4382,7 +4571,11 @@ class ExpensesApp(tk.Tk):
         row.pack(anchor="e")
         ttk.Button(row, text="إنشاء نسخة احتياطية", style="Accent.TButton",
                    command=self.do_backup).pack(side="right", padx=(0, px(6)))
-        ttk.Button(row, text="استعادة من نسخة", command=self.do_restore).pack(side="right")
+        ttk.Button(row, text="دمج نسخة من جهاز آخر", command=self.do_merge).pack(side="right", padx=(0, px(6)))
+        ttk.Button(row, text="استعادة (استبدال)", command=self.do_restore).pack(side="right")
+        ttk.Label(bk, text="«الدمج» يضيف إلى بياناتك ما سجّلته على الهاتف دون أن يحذف شيئاً، "
+                           "أما «الاستعادة» فتستبدل بياناتك كلها بمحتوى النسخة.", style="Muted.TLabel",
+                  anchor="e", wraplength=wrap, justify="right").pack(fill="x", pady=(px(8), 0))
 
         dz = ttk.LabelFrame(left, text=" تصفير النظام ")
         dz.pack(fill="x", pady=(px(12), 0))
@@ -4519,6 +4712,24 @@ class ExpensesApp(tk.Tk):
         if path:
             self.db.backup_to(path)
             messagebox.showinfo(APP_TITLE, f"تم حفظ النسخة الاحتياطية:\n{path}")
+
+    def do_merge(self):
+        path = filedialog.askopenfilename(title="اختر النسخة المصدَّرة من الهاتف أو من جهاز آخر",
+                                          filetypes=[("نسخة احتياطية", "*.db"), ("كل الملفات", "*.*")])
+        if not path or not messagebox.askyesno(
+                APP_TITLE, "سيُضاف إلى بياناتك ما ينقصها من هذه النسخة، وتُحدَّث السجلات التي عُدّلت فيها، "
+                           "وتُحذف التي حُذفت منها.\nلن يُحذف شيء آخر من بياناتك.\n"
+                           "(ستُحفظ نسخة من بياناتك الحالية تلقائياً)\n\nمتابعة؟"):
+            return
+        auto = self.db.auto_backup()
+        try:
+            stats = self.db.merge_from(path)
+        except (sqlite3.DatabaseError, ValueError) as e:
+            return messagebox.showerror(APP_TITLE, f"تعذر الدمج:\n{e}")
+        self.db.apply_recurring()
+        self.reload_all()
+        messagebox.showinfo(APP_TITLE, "تم الدمج بنجاح ✓\n\n" + merge_summary(stats) +
+                            f"\n\nنسخة بياناتك قبل الدمج محفوظة في:\n{auto}")
 
     def do_restore(self):
         path = filedialog.askopenfilename(filetypes=[("نسخة احتياطية", "*.db"), ("كل الملفات", "*.*")])
