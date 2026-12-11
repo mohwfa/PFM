@@ -4,14 +4,36 @@
 "use strict";
 
 const APP_NAME = "المدير المالي الشخصي";
-const VERSION = "1.2";
+const VERSION = "1.3";
 const BACKUP_DAYS = 14;   // التذكير بالنسخ الاحتياطي بعد هذه المدة
 const SNOOZE_DAYS = 3;    // «ذكّرني لاحقاً»
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 const WEEKDAYS = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 const ACCOUNT_KINDS = { cash: "نقد", bank: "حساب مصرفي", wallet: "محفظة إلكترونية", other: "أخرى" };
-const CAT_ICONS = { "طعام وشراب": "🍽️", "مواصلات": "🚗", "سكن وفواتير": "🏠", "صحة": "💊", "تسوق": "🛍️",
-  "تعليم": "📚", "ترفيه": "🎉", "اتصالات": "📱", "أخرى": "📦" };
+// أيقونة ولون ثابت لكل تصنيف — نفس القواعد في برنامج الكمبيوتر (pfm_core.py)
+const CAT_ICON_RULES = [
+  [["طعام", "أكل", "مطعم", "مطاعم", "بقال", "غذاء", "شراب"], "🍴"],
+  [["قهوة", "مقهى"], "☕"],
+  [["مواصلات", "سيار", "وقود", "بنزين", "نقل", "تاكسي"], "🚗"],
+  [["سكن", "إيجار", "ايجار", "منزل", "بيت", "فواتير", "كهرباء"], "🏠"],
+  [["صحة", "طب", "دواء", "أدوية", "علاج", "مستشفى"], "💊"],
+  [["تسوق", "ملابس", "مشتريات"], "🛒"],
+  [["تعليم", "دراس", "مدرس", "جامع", "كتب", "دورات"], "🎓"],
+  [["ترفيه", "نزه", "سفر", "سياحة", "رحل"], "🎉"],
+  [["اتصال", "جوال", "هاتف", "إنترنت", "انترنت"], "📱"],
+  [["هدايا", "هدية", "مناسبات"], "🎁"],
+  [["صدق", "زكا", "تبرع", "خير"], "🤲"],
+  [["أطفال", "اطفال", "أولاد", "الأبناء"], "🧸"],
+  [["رياض", "نادي"], "⚽"],
+  [["عناية", "تجميل", "حلاق"], "💈"],
+  [["حيوان", "قطط"], "🐾"],
+  [["اشتراك"], "🔔"],
+  [["ادخار", "استثمار"], "💰"],
+  [["أخرى", "اخرى", "متفرق"], "📦"],
+];
+const CAT_PALETTE = ["#3b82f6", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#06b6d4",
+  "#ec4899", "#84cc16", "#f97316", "#14b8a6", "#a855f7", "#eab308"];
+const OTHER_COLOR = "#94a3b8";
 const DEFAULT_CATEGORIES = [
   ["طعام وشراب", 1, ["بقالة", "مطاعم", "قهوة ومشروبات"]],
   ["مواصلات", 1, ["وقود", "سيارة أجرة", "صيانة السيارة"]],
@@ -97,7 +119,7 @@ const LEGACY_TIME = "2000-01-01T00:00:00.000Z";
 const utcNow = () => new Date().toISOString();
 
 let SQL, db;
-const state = { tab: "home", month: "", txFilter: "all", lockedAt: 0 };
+const state = { tab: "home", month: "", txFilter: "all", txQuery: "", txCat: 0, lockedAt: 0 };
 
 /* ================================================================ أدوات */
 const pad = n => String(n).padStart(2, "0");
@@ -136,7 +158,34 @@ function parseAmount(s) {
 }
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const $ = (s, el = document) => el.querySelector(s);
-const catIcon = name => CAT_ICONS[name] || (name ? esc(name.trim()[0]) : "•");
+function catIcon(name) {
+  const n = name || "";
+  for (const [words, icon] of CAT_ICON_RULES) if (words.some(w => n.includes(w))) return icon;
+  return "🔖";
+}
+// لون التصنيف حسب ترتيبه الأبجدي بين التصنيفات (مثل برنامج الكمبيوتر)
+function catColor(name) {
+  if (catIcon(name) === "📦") return OTHER_COLOR;
+  let i = 0;
+  for (const [n] of q("SELECT name FROM categories ORDER BY name")) {
+    if (n === name) return CAT_PALETTE[i % CAT_PALETTE.length];
+    if (catIcon(n) !== "📦") i++;
+  }
+  return CAT_PALETTE[0];
+}
+// مصروفات الشهر حتى اليوم مقارنة بالفترة نفسها من الشهر الماضي (أو الشهر كاملاً لشهر سابق)
+function monthCompare(ym) {
+  const today = todayISO(), cur = today.slice(0, 7);
+  const sum = (a, b) => val("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE date BETWEEN ? AND ? AND exceptional=0", [a, b]);
+  const prev = ymAdd(ym, -1), [ps, pe] = monthRange(prev), [s, e] = monthRange(ym);
+  if (ym > cur) return null;
+  let curSum, oldSum, partial = false;
+  if (ym === cur) {
+    const day = Math.min(+today.slice(8), +pe.slice(8));
+    curSum = sum(s, today); oldSum = sum(ps, `${prev}-${pad(day)}`); partial = true;
+  } else { curSum = sum(s, e); oldSum = sum(ps, pe); }
+  return { cur: curSum, old: oldSum, pct: oldSum ? (curSum - oldSum) / oldSum * 100 : null, partial };
+}
 
 /* ================================================================ التخزين في الهاتف (IndexedDB) */
 function idb() {
@@ -494,6 +543,11 @@ function renderHome() {
       <button class="btn" data-act="snooze-backup" style="margin-top:4px">ذكّرني لاحقاً</button></div></div>` : "";
   html += `<div class="card hero"><div class="label">مصروفات ${ymLabel(state.month)}</div>
     <div class="big">${money(exp)}</div>
+    ${(() => { const c = monthCompare(state.month); if (!c || (!c.cur && !c.old)) return "";
+      if (c.pct === null) return `<div class="cmp">لا توجد مصروفات في الشهر السابق للمقارنة</div>`;
+      const less = c.pct < 0, same = Math.abs(c.pct) < 0.5;
+      return `<div class="cmp ${same ? "" : less ? "good" : "bad"}">${same ? "≈ مثل" : `${less ? "▼" : "▲"} أنفقت ${Math.round(Math.abs(c.pct))}% ${less ? "أقل من" : "أكثر من"}`}
+        ${c.partial ? "الفترة نفسها في الشهر الماضي" : "الشهر الذي قبله"}</div>`; })()}
     <div class="row"><div class="mini"><div class="label">الدخل</div><div class="v">${N(inc)}</div></div>
     <div class="mini"><div class="label">الصافي</div><div class="v">${S(net)}</div></div></div></div>`;
   if (budget > 0) {
@@ -515,9 +569,9 @@ function renderHome() {
     html += `<div class="card"><h3>حسب التصنيف</h3>` + cats.map(([name, t, cb, cid]) => {
       const catReg = cb > 0 ? val("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE category_id=? AND date BETWEEN ? AND ? AND exceptional=0", [cid, s, e]) : 0;
       const over = cb > 0 && catReg > cb;
-      return `<div class="catrow"><div class="ic">${catIcon(name)}</div><div class="nm">${esc(name)}
+      return `<div class="catrow"><div class="ic" style="box-shadow:inset 0 -3px 0 ${catColor(name)}">${catIcon(name)}</div><div class="nm">${esc(name)}
         ${cb > 0 ? `<span class="tag ${over ? "danger" : ""}">${Math.round(catReg / cb * 100)}% من ميزانيته</span>` : ""}</div>
-        <div class="am">${N(t)}</div><div class="bar"><i class="${over ? "over" : ""}" style="width:${t / cats[0][1] * 100}%"></i></div></div>`;
+        <div class="am">${N(t)}</div><div class="bar"><i class="${over ? "over" : ""}" style="width:${t / cats[0][1] * 100}%;${over ? "" : `background:${catColor(name)}`}"></i></div></div>`;
     }).join("") + `</div>`;
   }
   const recent = txRows(s, e, "all").slice(0, 5);
@@ -528,16 +582,19 @@ function renderHome() {
 }
 
 /* ---------- الحركات */
-function txRows(s, e, filter) {
-  const rows = [];
+function txRows(s, e, filter, query = "", cat = 0) {
+  const rows = [], like = `%${query}%`;
   if (filter !== "inc")
-    for (const [id, d, amt, cat, sub, note, rid, exc, nec] of q(
+    for (const [id, d, amt, cname, sub, note, rid, exc, nec] of q(
       `SELECT e.id, e.date, e.amount, c.name, COALESCE(s.name,''), e.note, e.recurring_id, e.exceptional, e.necessary
        FROM expenses e JOIN categories c ON c.id=e.category_id LEFT JOIN subcategories s ON s.id=e.sub_id
-       WHERE e.date BETWEEN ? AND ?`, [s, e]))
-      rows.push({ kind: "exp", id, d, amt, title: cat + (sub ? ` › ${sub}` : ""), cat, note, rid, exc, nec });
-  if (filter !== "exp")
-    for (const [id, d, amt, src, note, rid] of q("SELECT id, date, amount, source, note, recurring_id FROM income WHERE date BETWEEN ? AND ?", [s, e]))
+       WHERE e.date BETWEEN ? AND ? ${cat ? "AND e.category_id=?" : ""}
+       ${query ? "AND (e.note LIKE ? OR c.name LIKE ? OR s.name LIKE ? OR CAST(e.amount AS TEXT) LIKE ?)" : ""}`,
+      [s, e, ...(cat ? [cat] : []), ...(query ? [like, like, like, like] : [])]))
+      rows.push({ kind: "exp", id, d, amt, title: cname + (sub ? ` › ${sub}` : ""), cat: cname, note, rid, exc, nec });
+  if (filter !== "exp" && !cat)
+    for (const [id, d, amt, src, note, rid] of q(`SELECT id, date, amount, source, note, recurring_id FROM income WHERE date BETWEEN ? AND ?
+        ${query ? "AND (note LIKE ? OR source LIKE ? OR CAST(amount AS TEXT) LIKE ?)" : ""}`, [s, e, ...(query ? [like, like, like] : [])]))
       rows.push({ kind: "inc", id, d, amt, title: src || "دخل", note, rid });
   return rows.sort((a, b) => b.d.localeCompare(a.d) || b.id - a.id);
 }
@@ -551,16 +608,32 @@ function txItem(r) {
     <div class="a ${inc ? "inc" : ""}">${inc ? S(r.amt, true) : N(r.amt)}</div></button>`;
 }
 function renderTx() {
-  const [s, e] = monthRange(state.month);
-  const rows = txRows(s, e, state.txFilter);
   const seg = [["all", "الكل"], ["exp", "المصروفات"], ["inc", "الدخل"]]
     .map(([k, l]) => `<button class="${state.txFilter === k ? "on" : ""}" data-act="filter" data-f="${k}">${l}</button>`).join("");
-  if (!rows.length) return `<div class="seg">${seg}</div><div class="empty"><div class="e">🗂️</div>لا توجد حركات في ${ymLabel(state.month)}.</div>`;
+  const cats = state.txFilter === "inc" ? [] : categories();
+  return `<div class="seg">${seg}</div>
+    <div class="searchbar"><input id="tx-q" type="search" placeholder="🔎 ابحث في الملاحظات والتصنيفات والمبالغ" value="${esc(state.txQuery)}" autocomplete="off">
+      ${cats.length ? `<select id="tx-cat" aria-label="التصنيف"><option value="0">كل التصنيفات</option>${cats.map(c =>
+        `<option value="${c.id}" ${c.id === state.txCat ? "selected" : ""}>${catIcon(c.name)} ${esc(c.name)}</option>`).join("")}</select>` : ""}</div>
+    <div id="tx-list">${txListHtml()}</div>`;
+}
+function txListHtml() {
+  const query = state.txQuery.trim(), all = !!query;
+  // عند البحث نبحث في كل الأشهر
+  const [s, e] = all ? ["0000-01-01", "9999-12-31"] : monthRange(state.month);
+  const cat = state.txFilter === "inc" ? 0 : state.txCat;
+  const rows = txRows(s, e, state.txFilter, query, cat);
+  if (!rows.length) return `<div class="empty"><div class="e">${all || cat ? "🔎" : "🗂️"}</div>${all ? `لا توجد نتائج لـ «${esc(query)}».`
+    : cat ? `لا توجد مصروفات في هذا التصنيف في ${ymLabel(state.month)}.` : `لا توجد حركات في ${ymLabel(state.month)}.`}</div>`;
+  const outTotal = rows.filter(r => r.kind === "exp").reduce((t, r) => t + r.amt, 0);
+  const inTotal = rows.filter(r => r.kind === "inc").reduce((t, r) => t + r.amt, 0);
+  const head = all || cat ? `<div class="result-sum">${all ? `${rows.length} نتيجة في كل الأشهر` : `${rows.length} عملية`}
+    ${outTotal ? ` • مصروفات ${N(outTotal)}` : ""}${inTotal ? ` • دخل ${N(inTotal)}` : ""}</div>` : "";
   const groups = {};
   for (const r of rows) (groups[r.d] ||= []).push(r);
-  return `<div class="seg">${seg}</div>` + Object.entries(groups).map(([d, items]) => {
+  return head + Object.entries(groups).slice(0, 200).map(([d, items]) => {
     const out = items.filter(r => r.kind === "exp").reduce((t, r) => t + r.amt, 0);
-    return `<div class="day"><span>${dayLabel(d)}</span><span>${out ? S(-out) : ""}</span></div>
+    return `<div class="day"><span>${all && d.slice(0, 4) !== todayISO().slice(0, 4) ? d : dayLabel(d)}</span><span>${out ? S(-out) : ""}</span></div>
       <div class="list">${items.map(txItem).join("")}</div>`;
   }).join("");
 }
@@ -619,6 +692,7 @@ function renderSettings() {
         : `<p class="muted" style="margin-top:0">غير محمي بكلمة مرور.</p><button class="btn" data-act="pw-set">تعيين كلمة مرور</button>`}</div>
     <div class="card"><h3>معلومات</h3>
       <p class="muted" style="margin:0">المصروفات: ${counts[0]} • الدخل: ${counts[1]}<br>البيانات محفوظة في هذا الهاتف فقط، ولا تُرسل إلى أي مكان.<br>${APP_NAME} — نسخة الهاتف ${VERSION}</p>
+      <button class="btn" data-act="wizard" style="font-size:13px">إعادة تشغيل معالج البدء</button>
       <button class="btn danger" data-act="wipe">مسح بيانات الهاتف</button></div>`;
 }
 
@@ -655,6 +729,7 @@ function drawForm() {
     ${edit ? "" : `<div class="seg"><button class="${form.kind === "exp" ? "on" : ""}" data-act="f-kind" data-v="exp">مصروف</button>
       <button class="${form.kind === "inc" ? "on" : ""}" data-act="f-kind" data-v="inc">دخل</button></div>`}
     <input id="f-amount" class="amount" inputmode="decimal" placeholder="0.00" value="${esc(form.amount)}" autocomplete="off">
+    ${!edit && form.kind === "exp" ? favoritesHtml() : ""}
     ${body}
     <div class="two" style="margin-top:12px"><div><div class="lbl" style="margin-top:0">الحساب</div><select id="f-acc">${accs.map(a =>
       `<option value="${a.id}" ${a.id === form.acc ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
@@ -666,6 +741,71 @@ function drawForm() {
   const a = $("#f-amount", el);
   if (!edit && !form.amount) setTimeout(() => a.focus(), 250);
 }
+/* ---------- المصروفات المتكررة كثيراً: إضافة بلمسة واحدة */
+function favorites() {
+  const since = isoOf(new Date(Date.now() - 120 * 864e5));
+  return q(`SELECT e.category_id, e.sub_id, e.amount, c.name, COALESCE(s.name,''), COUNT(*) n, MAX(e.necessary)
+            FROM expenses e JOIN categories c ON c.id=e.category_id LEFT JOIN subcategories s ON s.id=e.sub_id
+            WHERE e.date >= ? AND e.exceptional=0 AND e.project_id IS NULL AND e.recurring_id IS NULL
+            GROUP BY e.category_id, e.sub_id, e.amount HAVING n >= 2 ORDER BY n DESC, MAX(e.date) DESC LIMIT 4`, [since])
+    .map(([cid, sid, amt, cname, sname, n, nec]) => ({ cid, sid, amt, cname, sname, n, nec }));
+}
+function favoritesHtml() {
+  const favs = favorites();
+  if (!favs.length) return "";
+  return `<div class="lbl">⭐ بلمسة واحدة <span class="muted" style="font-weight:400">(مصروفاتك المعتادة — تُسجَّل اليوم مباشرة)</span></div>
+    <div class="chips">${favs.map((f, i) => `<button class="chip fav" data-act="fav" data-i="${i}">${catIcon(f.cname)} ${esc(f.sname || f.cname)} • <span class="num">${fmt(f.amt)}</span></button>`).join("")}</div>`;
+}
+async function addFavorite(i) {
+  const f = favorites()[i];
+  if (!f) return;
+  readForm();
+  const acc = form.acc || defaultAccount();
+  run("INSERT INTO expenses(date, amount, category_id, sub_id, necessary, note, exceptional, account_id) VALUES (?,?,?,?,?,?,0,?)",
+    [todayISO(), f.amt, f.cid, f.sid, f.nec, "", acc]);
+  state.lastFav = val("SELECT last_insert_rowid()");
+  setSetting("mobile_last_cat", f.cid);
+  await persist();
+  const warn = budgetWarning(todayISO(), f.cid, f.amt);
+  closeSheet();
+  state.month = todayISO().slice(0, 7);
+  render();
+  toast(`تمت إضافة ${esc(f.sname || f.cname)} (${fmt(f.amt)}) ✓ <button class="undo" data-act="undo-fav">تراجع</button>${warn ? "<br>" + warn : ""}`, !!warn, 6000);
+}
+
+/* ---------- معالج البدء (أول تشغيل) */
+function needsOnboarding() {
+  return !getSetting("onboarded") && !val("SELECT COUNT(*) FROM expenses") && !val("SELECT COUNT(*) FROM income") && !getSetting("currency");
+}
+function openWizard(step = 0) {
+  const dots = [0, 1, 2].map(i => `<span class="${i === step ? "on" : ""}"></span>`).join("");
+  const cur = getSetting("currency", ""), curs = ["ر.س", "د.إ", "د.ك", "ر.ق", "ر.ع", "د.ب", "د.م", "ج.م", "د.أ", "د.ع", "$", "€"];
+  const steps = [
+    `<h2>مرحباً بك 👋</h2><p class="muted">خطوتان سريعتان لتجهيز التطبيق. ما عملتك؟</p>
+     <div class="chips">${curs.map(c => `<button class="chip ${c === cur ? "on" : ""}" data-act="wz-cur" data-v="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+     <div class="lbl">أو اكتبها</div><input id="wz-cur" value="${esc(cur)}" placeholder="مثال: ر.س" style="width:100%">`,
+    `<h2>ما رصيدك الحالي؟</h2><p class="muted">المبلغ النقدي الموجود معك الآن، ليبدأ حساب «النقد» منه. يمكنك إضافة حسابات أخرى لاحقاً من «أموالي».</p>
+     <input id="wz-bal" class="amount" inputmode="decimal" placeholder="0.00" autocomplete="off">`,
+    `<h2>كل شيء جاهز ✓</h2><p class="muted">• اضغط <b>+</b> لإضافة مصروف أو دخل.<br>• المصروفات التي تكررها تظهر لاحقاً كأزرار ⭐ تُسجَّل بلمسة واحدة.<br>
+     • الرئيسية تقارن مصروفاتك بالشهر الماضي.<br>• صدّر نسخة احتياطية وادمجها مع برنامج الكمبيوتر من «الإعدادات».</p>`,
+  ];
+  sheet(`<div class="grab"></div><div class="wizard"><div class="dots">${dots}</div>${steps[step]}
+    <button class="btn primary" data-act="wz-next" data-step="${step}">${step === 2 ? "ابدأ الاستخدام" : "التالي"}</button>
+    ${step < 2 ? `<button class="btn" data-act="wz-skip" style="font-size:13px">تخطي</button>` : ""}</div>`);
+  const inp = $("#wz-bal");
+  if (inp) setTimeout(() => inp.focus(), 250);
+}
+async function wizardNext(step) {
+  if (step === 0) setSetting("currency", ($("#wz-cur").value || "").trim());
+  if (step === 1) {
+    const v = parseAmount($("#wz-bal").value);
+    if (v) run("UPDATE accounts SET opening=?, opening_date=? WHERE id=?", [v, todayISO(), defaultAccount()]);
+  }
+  if (step === 2) { setSetting("onboarded", "1"); await persist(); closeSheet(); render(); return toast("جاهز! اضغط + لإضافة أول مصروف ✓"); }
+  await persist();
+  openWizard(step + 1);
+}
+
 function readForm() {
   const g = id => document.getElementById(id);
   if (g("f-amount")) form.amount = g("f-amount").value;
@@ -851,7 +991,7 @@ document.addEventListener("click", async e => {
   switch (act) {
     case "tab": state.tab = b.dataset.tab; render(); scrollTo(0, 0); break;
     case "month": state.month = ymAdd(state.month, +b.dataset.k); render(); break;
-    case "filter": state.txFilter = b.dataset.f; render(); break;
+    case "filter": state.txFilter = b.dataset.f; if (b.dataset.f === "inc") state.txCat = 0; render(); break;
     case "add": openAdd(state.txFilter === "inc" && state.tab === "tx" ? "inc" : "exp"); break;
     case "edit": openEdit(b.dataset.kind, +b.dataset.id); break;
     case "close": closeSheet(); break;
@@ -864,6 +1004,18 @@ document.addEventListener("click", async e => {
     case "f-sub": readForm(); form.sub = b.dataset.id ? +b.dataset.id : null; drawForm(); break;
     case "f-nec": readForm(); form.nec = +b.dataset.v; drawForm(); break;
     case "f-src": $("#f-source").value = b.dataset.v; break;
+    case "fav": await addFavorite(+b.dataset.i); break;
+    case "undo-fav":
+      if (state.lastFav) {
+        run("DELETE FROM expenses WHERE id=?", [state.lastFav]); state.lastFav = null;
+        await persist(); render(); toast("تم التراجع");
+      }
+      break;
+    case "wz-cur": $("#wz-cur").value = b.dataset.v;
+      document.querySelectorAll("[data-act='wz-cur']").forEach(x => x.classList.toggle("on", x === b)); break;
+    case "wz-next": await wizardNext(+b.dataset.step); break;
+    case "wz-skip": setSetting("onboarded", "1"); await persist(); closeSheet(); render(); break;
+    case "wizard": openWizard(0); break;
     case "f-save": await saveForm(); break;
     case "f-delete":
       if (confirm("حذف هذه الحركة؟")) {
@@ -912,7 +1064,15 @@ document.addEventListener("click", async e => {
       break;
   }
 });
+document.addEventListener("input", e => {
+  if (e.target.id === "tx-q") {
+    state.txQuery = e.target.value;
+    clearTimeout(state.qTimer);
+    state.qTimer = setTimeout(() => { const l = $("#tx-list"); if (l) l.innerHTML = txListHtml(); }, 200);
+  }
+});
 document.addEventListener("change", async e => {
+  if (e.target.id === "tx-cat") { state.txCat = +e.target.value; const l = $("#tx-list"); if (l) l.innerHTML = txListHtml(); }
   if (e.target.id === "import-file" && e.target.files[0]) { importDb(e.target.files[0]); e.target.value = ""; }
   if (e.target.id === "merge-file" && e.target.files[0]) { mergeDb(e.target.files[0]); e.target.value = ""; }
   if (e.target.id === "s-theme") {   // تغيير المظهر فور اختياره
@@ -940,6 +1100,8 @@ function start() {
   if (n) persist();
   render();
   if (n) toast(`تم تسجيل ${n} عملية متكررة مستحقة تلقائياً`);
+  if (needsOnboarding()) setTimeout(() => openWizard(0), 300);
+  else if (!getSetting("onboarded")) { setSetting("onboarded", "1"); persist(); }
 }
 async function init() {
   try {

@@ -168,3 +168,22 @@ nav.bottom .fab { width: 56px; height: 56px; border-radius: 50%; background: var
 .loading { display: flex; align-items: center; justify-content: center; height: 100vh; color: var(--muted); }
 @keyframes up { from { transform: translateY(30px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---------- الإضافات: المقارنة، البحث، المفضلة، معالج البدء */
+.hero .cmp { font-size: 13px; margin: -8px 0 12px; opacity: .95; background: rgba(255, 255, 255, .14);
+  display: inline-block; padding: 3px 10px; border-radius: 99px; }
+.hero .cmp.good::first-letter, .hero .cmp.bad::first-letter { font-weight: 800; }
+.searchbar { display: flex; gap: 8px; margin-bottom: 10px; }
+.searchbar input { flex: 1; min-width: 0; }
+.searchbar select { max-width: 42%; }
+.result-sum { font-size: 13px; color: var(--muted); margin: 0 2px 6px; }
+.chip.fav { background: var(--accent-soft); color: var(--accent); }
+.toast .undo { margin-inline-start: 10px; color: #93c5fd; font-weight: 700; text-decoration: underline; }
+.wizard { text-align: center; padding: 4px 4px 8px; }
+.wizard h2 { margin: 8px 0 4px; font-size: 21px; }
+.wizard .chips { justify-content: center; margin: 10px 0 4px; }
+.wizard .lbl, .wizard .muted { text-align: start; }
+.wizard .muted { line-height: 1.8; }
+.wizard .dots { display: flex; justify-content: center; gap: 6px; margin-top: 4px; }
+.wizard .dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--track); }
+.wizard .dots span.on { background: var(--accent); width: 22px; border-radius: 99px; }
