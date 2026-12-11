@@ -4,6 +4,7 @@
 # روابط تنزيل ثابتة (تعطي أحدث إصدار دائماً):
 #   https://github.com/mohwfa/PFM/releases/latest/download/PFM-Setup.exe
 #   https://github.com/mohwfa/PFM/releases/latest/download/PersonalFinance.exe
+# ويحذف الإصدارات القديمة تلقائياً، فيبقى آخر 3 إصدارات فقط.
 name: بناء نسخة سطح المكتب
 
 on:
@@ -155,3 +156,19 @@ jobs:
             - دليل البدء السريع (بالعربية): `PFM-Quick-Start-Guide-AR.pdf`.
 
             **نسخة الهاتف:** https://mohwfa.github.io/PFM/
+
+      - name: حذف الإصدارات القديمة (يبقى آخر 3)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: 3
+        run: |
+          $all = gh release list --repo $env:GITHUB_REPOSITORY --limit 100 --json tagName | ConvertFrom-Json |
+            Where-Object { $_.tagName -match '^desktop-\d+$' } |
+            Sort-Object { [int]($_.tagName -replace '^desktop-', '') } -Descending
+          "الإصدارات الحالية: $(($all.tagName) -join ', ')"
+          $old = @($all | Select-Object -Skip ([int]$env:KEEP))
+          foreach ($r in $old) {
+            gh release delete $r.tagName --repo $env:GITHUB_REPOSITORY --yes --cleanup-tag
+            if ($LASTEXITCODE -ne 0) { "::warning::تعذر حذف $($r.tagName)" } else { "حُذف: $($r.tagName)" }
+          }
+          if ($old.Count -eq 0) { "لا توجد إصدارات قديمة للحذف" }
