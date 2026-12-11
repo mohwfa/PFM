@@ -1,6 +1,9 @@
-# يبني ملف PersonalFinance.exe تلقائياً على ويندوز عند كل تحديث لنسخة سطح المكتب،
-# وينشره في صفحة Releases برابط تنزيل ثابت:
-# https://github.com/mohwfa/PFM/releases/latest/download/PersonalFinance.exe
+# يبني نسخة سطح المكتب تلقائياً على ويندوز عند كل تحديث، وينشر في صفحة Releases:
+#   - PFM-Setup.exe        ملف تثبيت (اختصارات في قائمة ابدأ وسطح المكتب، وإلغاء تثبيت من إعدادات ويندوز)
+#   - PersonalFinance.exe  نسخة محمولة تعمل دون تثبيت
+# روابط تنزيل ثابتة (تعطي أحدث إصدار دائماً):
+#   https://github.com/mohwfa/PFM/releases/latest/download/PFM-Setup.exe
+#   https://github.com/mohwfa/PFM/releases/latest/download/PersonalFinance.exe
 name: بناء نسخة سطح المكتب
 
 on:
@@ -12,7 +15,7 @@ on:
   workflow_dispatch:   # تشغيل يدوي من تبويب Actions
 
 permissions:
-  contents: write      # لإنشاء الإصدار (Release) ورفع الملف
+  contents: write      # لإنشاء الإصدار (Release) ورفع الملفات
 
 concurrency:
   group: build-desktop
@@ -24,6 +27,9 @@ jobs:
     defaults:
       run:
         working-directory: desktop
+        shell: pwsh
+    env:
+      APP_VERSION: 1.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
@@ -37,39 +43,109 @@ jobs:
       - name: فحص البرنامج
         run: python -m py_compile expenses.py
 
-      - name: بناء PersonalFinance.exe
+      - name: بناء النسخة المحمولة (ملف واحد)
         run: >
-          python -m PyInstaller --noconfirm --onefile --windowed --name PersonalFinance
-          --icon app.ico --add-data "app.ico;." --add-data "app.png;." expenses.py
+          python -m PyInstaller --noconfirm --windowed --onefile --name PersonalFinance
+          --icon app.ico --add-data "app.ico;." --add-data "app.png;."
+          --distpath dist/portable --workpath build/portable expenses.py
 
-      - name: التأكد من الملف الناتج
-        shell: pwsh
+      - name: بناء نسخة التثبيت (مجلد)
+        run: >
+          python -m PyInstaller --noconfirm --windowed --onedir --name PersonalFinance
+          --icon app.ico --add-data "app.ico;." --add-data "app.png;."
+          --distpath dist/app --workpath build/app expenses.py
+
+      - name: اختبار تشغيل البرنامج (يجب أن تظهر نافذته)
         run: |
-          $f = Get-Item dist/PersonalFinance.exe
-          "PersonalFinance.exe: {0:N1} MB" -f ($f.Length / 1MB)
-          if ($f.Length -lt 5MB) { throw "حجم الملف أصغر من المتوقع" }
+          # النسخة المحمولة تفتح نافذتها من عملية فرعية، لذلك نبحث في كل عمليات PersonalFinance
+          function Test-Launch($exe) {
+            Start-Process -FilePath $exe | Out-Null
+            $title = ""; $alive = $false
+            for ($i = 0; $i -lt 40 -and -not $title; $i++) {
+              Start-Sleep -Seconds 1
+              $procs = @(Get-Process -Name PersonalFinance -ErrorAction SilentlyContinue)
+              $alive = $procs.Count -gt 0
+              $title = ($procs | Where-Object { $_.MainWindowTitle -like "*المدير المالي*" } | Select-Object -First 1).MainWindowTitle
+              if (-not $alive -and $i -gt 3) { break }
+            }
+            Get-Process -Name PersonalFinance -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 2
+            if ($title) { "OK: ظهرت نافذة «$title» — $exe" }
+            elseif ($alive) { "::warning::البرنامج يعمل لكن تعذر قراءة عنوان نافذته (قد لا تتوفر واجهة رسومية على الخادم): $exe" }
+            else { throw "البرنامج أُغلق فور تشغيله: $exe" }
+          }
+          Test-Launch (Resolve-Path dist/app/PersonalFinance/PersonalFinance.exe)
+          Test-Launch (Resolve-Path dist/portable/PersonalFinance.exe)
 
-      - name: تجهيز الدليل باسم إنجليزي (GitHub لا يقبل الأسماء العربية في ملفات الإصدارات)
-        shell: pwsh
-        run: Copy-Item "دليل_البدء_السريع.pdf" "dist/PFM-Quick-Start-Guide-AR.pdf"
+      - name: تجهيز Inno Setup والترجمة العربية
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          if (-not (Test-Path $iscc)) { throw "تعذر تثبيت Inno Setup" }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          try {
+            Invoke-WebRequest "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/Arabic.isl" -OutFile installer/Arabic.isl
+            "Arabic.isl: OK"
+          } catch { "تعذر تنزيل الترجمة العربية؛ سيكون ملف التثبيت بالإنجليزية" }
+
+      - name: بناء ملف التثبيت PFM-Setup.exe
+        run: |
+          $isccArgs = @("/DAppVersion=$env:APP_VERSION", "installer/pfm.iss")
+          if (Test-Path installer/Arabic.isl) {
+            & $env:ISCC "/DARABIC" @isccArgs
+            if ($LASTEXITCODE -ne 0) { "::warning::تعذر البناء بالعربية؛ إعادة المحاولة بالإنجليزية"; & $env:ISCC @isccArgs }
+          } else { & $env:ISCC @isccArgs }
+          if ($LASTEXITCODE -ne 0) { throw "فشل بناء ملف التثبيت" }
+
+      - name: اختبار التثبيت وإلغاء التثبيت
+        run: |
+          $setup = Resolve-Path dist/PFM-Setup.exe
+          Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER" -Wait
+          $installed = Join-Path $env:LOCALAPPDATA "Programs\PersonalFinance\PersonalFinance.exe"
+          if (-not (Test-Path $installed)) { throw "لم يُثبَّت البرنامج في $installed" }
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter *.lnk -Recurse | Where-Object Name -like "*المدير المالي*"
+          if (-not $lnk) { throw "لم يُنشأ اختصار قائمة ابدأ" }
+          "مثبت: $installed"
+          "اختصارات: $($lnk.Name -join ', ')"
+          $uninst = Join-Path (Split-Path $installed) "unins000.exe"
+          Start-Process $uninst -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          # أداة الإلغاء تعيد تشغيل نفسها في الخلفية، فننتظر حتى يختفي البرنامج
+          for ($i = 0; $i -lt 30 -and (Test-Path $installed); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $installed) { throw "لم يُلغَ التثبيت" }
+          "إلغاء التثبيت: OK"
+
+      - name: تجهيز ملفات الإصدار
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item dist/PFM-Setup.exe release/
+          Copy-Item dist/portable/PersonalFinance.exe release/
+          # GitHub لا يقبل الأسماء العربية في ملفات الإصدارات
+          Copy-Item "دليل_البدء_السريع.pdf" release/PFM-Quick-Start-Guide-AR.pdf
+          Get-ChildItem release | ForEach-Object { "{0,-32} {1,8:N1} MB" -f $_.Name, ($_.Length / 1MB) }
 
       - name: نشر الإصدار
         uses: softprops/action-gh-release@v2
         with:
           tag_name: desktop-${{ github.run_number }}
-          name: نسخة سطح المكتب — بناء ${{ github.run_number }}
+          name: نسخة سطح المكتب ${{ env.APP_VERSION }}
           make_latest: true
           files: |
-            desktop/dist/PersonalFinance.exe
-            desktop/dist/PFM-Quick-Start-Guide-AR.pdf
+            desktop/release/PFM-Setup.exe
+            desktop/release/PersonalFinance.exe
+            desktop/release/PFM-Quick-Start-Guide-AR.pdf
           body: |
-            ## المدير المالي الشخصي — نسخة سطح المكتب
+            ## المدير المالي الشخصي — نسخة سطح المكتب ${{ env.APP_VERSION }}
 
-            **للتنزيل:** اضغط على `PersonalFinance.exe` في قائمة الملفات أدناه.
+            **اختر أحد الملفين من القائمة أدناه:**
 
-            - يعمل على **ويندوز 10 و11** (64 بت) مباشرة، دون تثبيت Python أو أي برنامج آخر.
+            | الملف | متى تختاره |
+            |---|---|
+            | **`PFM-Setup.exe`** | **ملف تثبيت (موصى به).** يثبّت البرنامج وينشئ اختصاراً في قائمة ابدأ وعلى سطح المكتب، ويمكن إلغاء تثبيته من إعدادات ويندوز. لا يحتاج صلاحيات المدير. |
+            | `PersonalFinance.exe` | **نسخة محمولة.** تعمل مباشرة دون تثبيت، ويمكن تشغيلها من فلاشة. |
+
+            - يعمل على **ويندوز 10 و11** (64 بت) دون تثبيت Python أو أي برنامج آخر.
             - عند أول تشغيل قد تظهر رسالة «Windows protected your PC»: اضغط **More info** ثم **Run anyway**، لأن البرنامج غير موقّع رقمياً.
-            - إذا كانت لديك نسخة سابقة، فاستبدلها بهذه. بياناتك محفوظة خارج البرنامج ولن تتأثر.
-            - دليل البدء السريع (بالعربية) مرفق: `PFM-Quick-Start-Guide-AR.pdf`.
+            - **بياناتك لا تتأثر** بالتحديث أو بإلغاء التثبيت أو بالتبديل بين النسختين، لأنها محفوظة خارج البرنامج.
+            - دليل البدء السريع (بالعربية): `PFM-Quick-Start-Guide-AR.pdf`.
 
             **نسخة الهاتف:** https://mohwfa.github.io/PFM/

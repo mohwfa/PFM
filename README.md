@@ -18,10 +18,14 @@
 
 النسخة الكاملة بكل الأقسام: التقارير، والملخص الشهري، والمشاريع، والاستثمار، والديون، وتنبيه الزكاة والصدقة، والتصدير إلى Excel وPDF. ملفاتها في المجلد **[`desktop`](desktop)**.
 
-**⬇️ التنزيل المباشر (جاهز للتشغيل):**
-**https://github.com/mohwfa/PFM/releases/latest/download/PersonalFinance.exe**
+**⬇️ التنزيل:**
 
-يعمل على ويندوز 10 و11 دون تثبيت أي شيء. يُبنى تلقائياً بعد كل تحديث للمجلد `desktop`، وكل الإصدارات في صفحة [Releases](https://github.com/mohwfa/PFM/releases). عند أول تشغيل قد تظهر رسالة «Windows protected your PC»: اضغط **More info** ثم **Run anyway**.
+| الملف | الوصف |
+|---|---|
+| **[PFM-Setup.exe](https://github.com/mohwfa/PFM/releases/latest/download/PFM-Setup.exe)** | **ملف تثبيت (موصى به).** يضيف البرنامج إلى قائمة ابدأ وسطح المكتب، ويمكن إلغاء تثبيته من إعدادات ويندوز، ولا يحتاج صلاحيات المدير |
+| [PersonalFinance.exe](https://github.com/mohwfa/PFM/releases/latest/download/PersonalFinance.exe) | نسخة محمولة تعمل مباشرة دون تثبيت |
+
+يعملان على ويندوز 10 و11 دون تثبيت أي شيء آخر، ويُبنيان تلقائياً بعد كل تحديث للمجلد `desktop`. كل الإصدارات في صفحة [Releases](https://github.com/mohwfa/PFM/releases). عند أول تشغيل قد تظهر رسالة «Windows protected your PC»: اضغط **More info** ثم **Run anyway**. وبياناتك لا تتأثر بالتحديث ولا بإلغاء التثبيت.
 
 **البناء يدوياً (اختياري):** نزّل المستودع (زر **Code** ← **Download ZIP**)، وثبّت Python، ثم شغّل `desktop\build_exe.bat`.
 
