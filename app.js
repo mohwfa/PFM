@@ -751,8 +751,12 @@ document.addEventListener("click", async e => {
       break;
   }
 });
-document.addEventListener("change", e => {
+document.addEventListener("change", async e => {
   if (e.target.id === "import-file" && e.target.files[0]) { importDb(e.target.files[0]); e.target.value = ""; }
+  if (e.target.id === "s-theme") {   // تغيير المظهر فور اختياره
+    setSetting("mobile_theme", e.target.value); await persist(); applyTheme();
+    toast("تم تغيير المظهر ✓");
+  }
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Enter" && e.target.closest(".sheet") && e.target.tagName === "INPUT" && e.target.type !== "date") {

@@ -4343,8 +4343,8 @@ class ExpensesApp(tk.Tk):
         for i, (text, widget) in enumerate((
             ("رمز العملة (مثال: ر.س، د.م، $):", ttk.Entry(gen, textvariable=self.v_currency, width=12, justify="center")),
             ("الميزانية الشهرية العامة (0 = بدون):", ttk.Entry(gen, textvariable=self.v_budget, width=12, justify="center")),
-            ("مظهر التطبيق:", ttk.Combobox(gen, textvariable=self.v_theme, state="readonly", width=10,
-                                           justify="right", values=["فاتح", "داكن"])),
+            ("مظهر التطبيق:", cb_theme := ttk.Combobox(gen, textvariable=self.v_theme, state="readonly", width=10,
+                                                       justify="right", values=["فاتح", "داكن"])),
         )):
             ttk.Label(gen, text=text, style="Card.TLabel").grid(row=i, column=1, sticky="e", pady=px(4))
             widget.grid(row=i, column=0, sticky="w", padx=px(8), pady=px(4))
@@ -4354,6 +4354,7 @@ class ExpensesApp(tk.Tk):
         ttk.Button(gen, text="حفظ الإعدادات", style="Accent.TButton",
                    command=self.save_settings).grid(row=4, column=0, columnspan=2, sticky="e")
         gen.columnconfigure(0, weight=1)
+        cb_theme.bind("<<ComboboxSelected>>", self.apply_theme_choice)
 
         sec = ttk.LabelFrame(right, text=" الأمان ")
         sec.pack(fill="x", pady=(px(12), 0))
@@ -4440,6 +4441,14 @@ class ExpensesApp(tk.Tk):
             ttk.Button(self.sec_btns, text="تعيين كلمة مرور", style="Accent.TButton",
                        command=self.set_password).pack(side="right")
             self.btn_lock.pack_forget()
+
+    def apply_theme_choice(self, _e=None):
+        """تغيير المظهر فور اختياره، دون الحاجة إلى زر الحفظ."""
+        theme = "dark" if self.v_theme.get() == "داكن" else "light"
+        if theme != (self.db.get_setting("theme") or "light"):
+            self.db.set_setting("theme", theme)
+            self.reload_all()
+            self.toast("تم تغيير المظهر")
 
     def save_settings(self):
         try:
