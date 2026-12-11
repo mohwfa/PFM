@@ -1,0 +1,794 @@
+/* المدير المالي الشخصي — نسخة الهاتف (مختصرة)
+ * تعمل دون إنترنت، وتحفظ البيانات في الهاتف بصيغة قاعدة بيانات برنامج الكمبيوتر نفسها،
+ * فتنتقل البيانات بين الجهازين بملف النسخة الاحتياطية (.db). */
+"use strict";
+
+const APP_NAME = "المدير المالي الشخصي";
+const VERSION = "1.1";
+const BACKUP_DAYS = 14;   // التذكير بالنسخ الاحتياطي بعد هذه المدة
+const SNOOZE_DAYS = 3;    // «ذكّرني لاحقاً»
+const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+const WEEKDAYS = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+const ACCOUNT_KINDS = { cash: "نقد", bank: "حساب مصرفي", wallet: "محفظة إلكترونية", other: "أخرى" };
+const CAT_ICONS = { "طعام وشراب": "🍽️", "مواصلات": "🚗", "سكن وفواتير": "🏠", "صحة": "💊", "تسوق": "🛍️",
+  "تعليم": "📚", "ترفيه": "🎉", "اتصالات": "📱", "أخرى": "📦" };
+const DEFAULT_CATEGORIES = [
+  ["طعام وشراب", 1, ["بقالة", "مطاعم", "قهوة ومشروبات"]],
+  ["مواصلات", 1, ["وقود", "سيارة أجرة", "صيانة السيارة"]],
+  ["سكن وفواتير", 1, ["إيجار", "كهرباء", "ماء", "إنترنت"]],
+  ["صحة", 1, ["أدوية", "طبيب", "تحاليل"]],
+  ["تسوق", 0, ["ملابس", "أجهزة", "مستلزمات منزلية"]],
+  ["تعليم", 1, ["رسوم دراسية", "كتب", "دورات"]],
+  ["ترفيه", 0, ["خروج ونزهات", "سفر", "اشتراكات"]],
+  ["اتصالات", 1, ["رصيد الجوال", "باقات"]],
+  ["أخرى", 0, []],
+];
+
+// نفس بنية قاعدة بيانات برنامج الكمبيوتر
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+  budget REAL NOT NULL DEFAULT 0, necessary INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS subcategories (id INTEGER PRIMARY KEY AUTOINCREMENT,
+  category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE, name TEXT NOT NULL, UNIQUE (category_id, name));
+CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, amount REAL NOT NULL,
+  category_id INTEGER NOT NULL REFERENCES categories(id), sub_id INTEGER, necessary INTEGER NOT NULL DEFAULT 1,
+  note TEXT DEFAULT '', recurring_id INTEGER, exceptional INTEGER NOT NULL DEFAULT 0, project_id INTEGER, account_id INTEGER);
+CREATE TABLE IF NOT EXISTS income (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, amount REAL NOT NULL,
+  source TEXT NOT NULL DEFAULT '', note TEXT DEFAULT '', recurring_id INTEGER, account_id INTEGER);
+CREATE TABLE IF NOT EXISTS recurring (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, amount REAL NOT NULL,
+  category_id INTEGER, sub_id INTEGER, necessary INTEGER NOT NULL DEFAULT 1, source TEXT DEFAULT '', note TEXT DEFAULT '',
+  day INTEGER NOT NULL, start_month TEXT NOT NULL, last_month TEXT, active INTEGER NOT NULL DEFAULT 1,
+  total_count INTEGER, done_count INTEGER NOT NULL DEFAULT 0, account_id INTEGER);
+CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+  budget REAL NOT NULL DEFAULT 0, start_date TEXT NOT NULL, closed INTEGER NOT NULL DEFAULT 0, note TEXT DEFAULT '',
+  completed_date TEXT);
+CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL DEFAULT 'cash', opening REAL NOT NULL DEFAULT 0, opening_date TEXT NOT NULL, note TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS transfers (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, from_id INTEGER NOT NULL,
+  to_id INTEGER NOT NULL, amount REAL NOT NULL, note TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS assets (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL DEFAULT '', unit TEXT NOT NULL DEFAULT '', note TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS asset_tx (id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id INTEGER NOT NULL, date TEXT NOT NULL,
+  type TEXT NOT NULL, qty REAL NOT NULL, amount REAL NOT NULL, account_id INTEGER, note TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS asset_prices (id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id INTEGER NOT NULL,
+  date TEXT NOT NULL, price REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS loans (id INTEGER PRIMARY KEY AUTOINCREMENT, direction TEXT NOT NULL, person TEXT NOT NULL,
+  date TEXT NOT NULL, amount REAL NOT NULL, due_date TEXT, account_id INTEGER, note TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS loan_payments (id INTEGER PRIMARY KEY AUTOINCREMENT, loan_id INTEGER NOT NULL,
+  date TEXT NOT NULL, amount REAL NOT NULL, account_id INTEGER, note TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE INDEX IF NOT EXISTS idx_exp_date ON expenses(date);
+CREATE INDEX IF NOT EXISTS idx_inc_date ON income(date);`;
+
+// أعمدة أُضيفت في إصدارات لاحقة من برنامج الكمبيوتر (لدعم النسخ الاحتياطية القديمة)
+const LATER_COLUMNS = [
+  ["categories", "budget", "REAL NOT NULL DEFAULT 0"], ["categories", "necessary", "INTEGER NOT NULL DEFAULT 1"],
+  ["expenses", "sub_id", "INTEGER"], ["expenses", "necessary", "INTEGER NOT NULL DEFAULT 1"],
+  ["expenses", "recurring_id", "INTEGER"], ["expenses", "exceptional", "INTEGER NOT NULL DEFAULT 0"],
+  ["expenses", "project_id", "INTEGER"], ["expenses", "account_id", "INTEGER"], ["income", "account_id", "INTEGER"],
+  ["recurring", "total_count", "INTEGER"], ["recurring", "done_count", "INTEGER NOT NULL DEFAULT 0"],
+  ["recurring", "account_id", "INTEGER"], ["projects", "completed_date", "TEXT"],
+];
+
+let SQL, db;
+const state = { tab: "home", month: "", txFilter: "all", lockedAt: 0 };
+
+/* ================================================================ أدوات */
+const pad = n => String(n).padStart(2, "0");
+const isoOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const todayISO = () => isoOf(new Date());
+function ymAdd(ym, k) {
+  let [y, m] = ym.split("-").map(Number);
+  m += k; y += Math.floor((m - 1) / 12); m = ((m - 1) % 12 + 12) % 12 + 1;
+  return `${y}-${pad(m)}`;
+}
+function monthRange(ym) {
+  const [y, m] = ym.split("-").map(Number);
+  return [`${ym}-01`, `${ym}-${pad(new Date(y, m, 0).getDate())}`];
+}
+const ymLabel = ym => { const [y, m] = ym.split("-"); return `${MONTHS[+m - 1]} ${y}`; };
+function dayLabel(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(y, m - 1, d), t = todayISO();
+  const yest = isoOf(new Date(Date.now() - 864e5));
+  if (iso === t) return "اليوم";
+  if (iso === yest) return "أمس";
+  return `${WEEKDAYS[dt.getDay()]} ${d} ${MONTHS[m - 1]}`;
+}
+const fmt = n => (Math.round(n * 100) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const N = n => `<span class="num">${fmt(n)}</span>`;
+// رقم بإشارة داخل العنصر نفسه حتى لا تنقلب الإشارة في النص العربي
+const S = (n, plus = false) => `<span class="num">${n < 0 ? "−" : plus && n > 0 ? "+" : ""}${fmt(Math.abs(n))}</span>`;
+function money(n) {
+  const c = getSetting("currency", "");
+  return `${S(n)}${c ? " " + esc(c) : ""}`;
+}
+function parseAmount(s) {
+  s = String(s || "").trim().replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[,،\s]/g, "").replace("٫", ".");
+  const v = parseFloat(s);
+  return isFinite(v) && v > 0 ? v : null;
+}
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const $ = (s, el = document) => el.querySelector(s);
+const catIcon = name => CAT_ICONS[name] || (name ? esc(name.trim()[0]) : "•");
+
+/* ================================================================ التخزين في الهاتف (IndexedDB) */
+function idb() {
+  return new Promise((ok, fail) => {
+    const r = indexedDB.open("personal-finance", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("files");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => fail(r.error);
+  });
+}
+async function idbGet(key) {
+  const d = await idb();
+  return new Promise((ok, fail) => {
+    const r = d.transaction("files").objectStore("files").get(key);
+    r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error);
+  });
+}
+async function idbPut(key, val) {
+  const d = await idb();
+  return new Promise((ok, fail) => {
+    const tx = d.transaction("files", "readwrite");
+    tx.objectStore("files").put(val, key);
+    tx.oncomplete = () => ok(); tx.onerror = () => fail(tx.error);
+  });
+}
+const persist = () => idbPut("db", db.export());
+
+/* ================================================================ قاعدة البيانات */
+function q(sql, params = []) {
+  const st = db.prepare(sql); st.bind(params);
+  const rows = [];
+  while (st.step()) rows.push(st.get());
+  st.free();
+  return rows;
+}
+const q1 = (sql, p) => q(sql, p)[0] || null;
+const val = (sql, p) => { const r = q1(sql, p); return r ? r[0] : null; };
+const run = (sql, p = []) => db.run(sql, p);
+const getSetting = (k, d = "") => { const v = val("SELECT value FROM settings WHERE key=?", [k]); return v == null ? d : v; };
+const setSetting = (k, v) => run("INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)", [k, String(v)]);
+const getBudget = () => Math.max(0, parseFloat(getSetting("budget", "0")) || 0);
+const defaultAccount = () => val("SELECT id FROM accounts ORDER BY id LIMIT 1");
+
+function migrate() {
+  db.exec(SCHEMA);
+  for (const [t, c, def] of LATER_COLUMNS) {
+    const cols = q(`PRAGMA table_info(${t})`).map(r => r[1]);
+    if (!cols.includes(c)) run(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
+  }
+  if (!val("SELECT 1 FROM categories LIMIT 1")) {
+    for (const [name, nec, subs] of DEFAULT_CATEGORIES) {
+      run("INSERT INTO categories(name, necessary) VALUES (?,?)", [name, nec]);
+      const id = val("SELECT last_insert_rowid()");
+      for (const s of subs) run("INSERT INTO subcategories(category_id, name) VALUES (?,?)", [id, s]);
+    }
+  }
+  if (!val("SELECT 1 FROM accounts LIMIT 1")) {
+    const first = val("SELECT MIN(d) FROM (SELECT MIN(date) d FROM expenses UNION ALL SELECT MIN(date) FROM income)") || todayISO();
+    run("INSERT INTO accounts(name, kind, opening, opening_date) VALUES (?,?,?,?)", ["النقد", "cash", 0, first]);
+  }
+  const aid = defaultAccount();
+  for (const t of ["expenses", "income", "recurring"]) run(`UPDATE ${t} SET account_id=? WHERE account_id IS NULL`, [aid]);
+  if (!getSetting("mobile_first_use")) setSetting("mobile_first_use", todayISO());
+}
+
+/* ---------- التذكير بالنسخ الاحتياطي */
+function daysSince(iso) {
+  if (!iso) return null;
+  const [y, m, d] = iso.split("-").map(Number);
+  const [ty, tm, td] = todayISO().split("-").map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(y, m - 1, d)) / 864e5);
+}
+function backupStatus() {
+  const last = getSetting("mobile_last_backup");
+  const since = daysSince(last || getSetting("mobile_first_use") || todayISO());
+  const hasData = val("SELECT (SELECT COUNT(*) FROM expenses) + (SELECT COUNT(*) FROM income)") > 0;
+  const snooze = getSetting("mobile_backup_snooze");
+  return { last, since, due: hasData && since >= BACKUP_DAYS && !(snooze && snooze > todayISO()) };
+}
+async function markBackedUp() {
+  setSetting("mobile_last_backup", todayISO());
+  setSetting("mobile_backup_snooze", "");
+  await persist();
+}
+
+function categories() {
+  const subs = {};
+  for (const [id, cid, name] of q("SELECT id, category_id, name FROM subcategories ORDER BY name")) (subs[cid] ||= []).push({ id, name });
+  return q("SELECT id, name, budget, necessary FROM categories ORDER BY name")
+    .map(([id, name, budget, nec]) => ({ id, name, budget, nec, subs: subs[id] || [] }));
+}
+const accounts = () => q("SELECT id, name, kind, opening, opening_date FROM accounts ORDER BY id")
+  .map(([id, name, kind, opening, od]) => ({ id, name, kind, opening, od }));
+
+/* ---------- العمليات المتكررة (منقولة من برنامج الكمبيوتر) */
+function applyRecurring() {
+  const today = todayISO(), cur = today.slice(0, 7);
+  let added = 0;
+  for (const r of q("SELECT id, kind, amount, category_id, sub_id, necessary, source, note, day, start_month, last_month, " +
+                    "active, total_count, done_count, account_id FROM recurring")) {
+    const [id, kind, amount, cid, sid, nec, source, note, day, start, last, active, total, done] = r;
+    const acc = r[14] || defaultAccount();
+    if (!active || (total && done >= total)) continue;
+    let ym = last ? ymAdd(last, 1) : start, newLast = last, n = done;
+    while (ym <= cur && !(total && n >= total)) {
+      const [y, m] = ym.split("-").map(Number);
+      const d = `${ym}-${pad(Math.min(day, new Date(y, m, 0).getDate()))}`;
+      if (d > today) break;
+      const txt = total ? `${note || ""} (قسط ${n + 1} من ${total})`.trim() : note;
+      if (kind === "income")
+        run("INSERT INTO income(date, amount, source, note, recurring_id, account_id) VALUES (?,?,?,?,?,?)", [d, amount, source, txt, id, acc]);
+      else
+        run("INSERT INTO expenses(date, amount, category_id, sub_id, necessary, note, recurring_id, account_id) VALUES (?,?,?,?,?,?,?,?)",
+            [d, amount, cid, sid, nec, txt, id, acc]);
+      added++; n++; newLast = ym; ym = ymAdd(ym, 1);
+    }
+    if (newLast !== last) run("UPDATE recurring SET last_month=?, done_count=? WHERE id=?", [newLast, n, id]);
+  }
+  return added;
+}
+
+/* ---------- الأرصدة وصافي الثروة (منقولة من برنامج الكمبيوتر) */
+function balances() {
+  const s = (sql, p) => val(sql, p) || 0;
+  return accounts().map(a => {
+    const P = [a.id, a.od];
+    let b = a.opening;
+    b += s("SELECT SUM(amount) FROM income WHERE account_id=? AND date>=?", P);
+    b -= s("SELECT SUM(amount) FROM expenses WHERE account_id=? AND date>=?", P);
+    b += s("SELECT SUM(amount) FROM transfers WHERE to_id=? AND date>=?", P);
+    b -= s("SELECT SUM(amount) FROM transfers WHERE from_id=? AND date>=?", P);
+    b -= s("SELECT SUM(amount) FROM asset_tx WHERE account_id=? AND type='buy' AND date>=?", P);
+    b += s("SELECT SUM(amount) FROM asset_tx WHERE account_id=? AND type='sell' AND date>=?", P);
+    b -= s("SELECT SUM(amount) FROM loans WHERE account_id=? AND direction='lent' AND date>=?", P);
+    b += s("SELECT SUM(amount) FROM loans WHERE account_id=? AND direction='borrowed' AND date>=?", P);
+    b += s("SELECT SUM(p.amount) FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.account_id=? AND l.direction='lent' AND p.date>=?", P);
+    b -= s("SELECT SUM(p.amount) FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.account_id=? AND l.direction='borrowed' AND p.date>=?", P);
+    return { ...a, balance: b };
+  });
+}
+function holdingValue(aid) {
+  let qty = 0, cost = 0;
+  for (const [type, qq, amt] of q("SELECT type, qty, amount FROM asset_tx WHERE asset_id=? ORDER BY date, id", [aid])) {
+    if (type === "buy") { qty += qq; cost += amt; }
+    else { const avg = qty > 1e-12 ? cost / qty : 0; cost -= avg * qq; qty -= qq; }
+  }
+  if (Math.abs(qty) < 1e-9) { qty = 0; cost = 0; }
+  const price = val("SELECT price FROM asset_prices WHERE asset_id=? ORDER BY date DESC, id DESC LIMIT 1", [aid]);
+  return { value: price != null ? qty * price : cost, cost };
+}
+function netWorth() {
+  const accs = balances();
+  const cash = accs.reduce((s, a) => s + a.balance, 0);
+  let invest = 0, investCost = 0;
+  for (const [id] of q("SELECT id FROM assets")) { const h = holdingValue(id); invest += h.value; investCost += h.cost; }
+  let recv = 0, pay = 0;
+  for (const [dir, amt, paid] of q("SELECT direction, amount, COALESCE((SELECT SUM(amount) FROM loan_payments p WHERE p.loan_id=l.id),0) FROM loans l")) {
+    const left = Math.max(0, amt - paid);
+    if (dir === "lent") recv += left; else pay += left;
+  }
+  return { accs, cash, invest, investCost, recv, pay, net: cash + invest + recv - pay };
+}
+
+/* ================================================================ كلمة المرور (متوافقة مع برنامج الكمبيوتر) */
+const hexToBytes = h => new Uint8Array(h.match(/../g).map(x => parseInt(x, 16)));
+const bytesToHex = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
+async function pbkdf2Hex(pw, saltHex) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: hexToBytes(saltHex), iterations: 200000 }, key, 256);
+  return bytesToHex(new Uint8Array(bits));
+}
+async function checkPassword(pw) {
+  const salt = getSetting("pw_salt"), h = getSetting("pw_hash");
+  return !!h && (await pbkdf2Hex(pw, salt)) === h;
+}
+async function setPassword(pw, hint) {
+  const salt = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+  setSetting("pw_salt", salt); setSetting("pw_hash", await pbkdf2Hex(pw, salt)); setSetting("pw_hint", hint || "");
+}
+
+/* ================================================================ الواجهة العامة */
+function applyTheme() {
+  const t = getSetting("mobile_theme", "auto");
+  const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+let toastTimer;
+function toast(msg, warn = false, ms = 3200) {
+  document.querySelectorAll(".toast").forEach(t => t.remove());
+  const t = document.createElement("div");
+  t.className = "toast" + (warn ? " warn" : "");
+  t.innerHTML = msg;
+  document.body.appendChild(t);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.remove(), ms);
+}
+function sheet(html) {
+  closeSheet();
+  const w = document.createElement("div");
+  w.className = "sheet-wrap";
+  w.innerHTML = `<div class="sheet" role="dialog">${html}</div>`;
+  w.addEventListener("click", e => { if (e.target === w) closeSheet(); });
+  document.body.appendChild(w);
+  return w.firstElementChild;
+}
+const closeSheet = () => document.querySelectorAll(".sheet-wrap").forEach(w => w.remove());
+const sheetHead = title => `<div class="grab"></div><div class="head"><h2>${title}</h2><button class="x" data-act="close">✕</button></div>`;
+
+function render() {
+  applyTheme();
+  const titles = { home: "الرئيسية", tx: "الحركات", wealth: "أموالي", settings: "الإعدادات" };
+  const withMonth = state.tab === "home" || state.tab === "tx";
+  const body = { home: renderHome, tx: renderTx, wealth: renderWealth, settings: renderSettings }[state.tab]();
+  $("#app").innerHTML = `
+    <header class="top"><h1>${titles[state.tab]}</h1>
+      ${withMonth ? `<div class="monthnav"><button data-act="month" data-k="-1" aria-label="الشهر السابق">›</button>
+        <span>${ymLabel(state.month)}</span><button data-act="month" data-k="1" aria-label="الشهر التالي">‹</button></div>` : ""}
+    </header>
+    <main>${body}</main>
+    <nav class="bottom">
+      ${navBtn("home", "🏠", "الرئيسية")}${navBtn("tx", "🧾", "الحركات")}
+      <button class="fab" data-act="add" aria-label="إضافة">+</button>
+      ${navBtn("wealth", "💼", "أموالي")}${navBtn("settings", "⚙️", "الإعدادات")}
+    </nav>`;
+}
+const navBtn = (tab, icon, label) =>
+  `<button class="${state.tab === tab ? "on" : ""}" data-act="tab" data-tab="${tab}"><span class="i">${icon}</span>${label}</button>`;
+
+/* ---------- الرئيسية */
+function renderHome() {
+  const [s, e] = monthRange(state.month);
+  const exp = val("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE date BETWEEN ? AND ?", [s, e]);
+  const inc = val("SELECT COALESCE(SUM(amount),0) FROM income WHERE date BETWEEN ? AND ?", [s, e]);
+  const regular = val("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE date BETWEEN ? AND ? AND exceptional=0", [s, e]);
+  const nec = val("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE date BETWEEN ? AND ? AND necessary=1", [s, e]);
+  const net = inc - exp, budget = getBudget();
+  const bk = backupStatus();
+  let html = bk.due ? `<div class="note-box" style="background:#fff7ed;color:#7c2d12">
+      <b>💾 حان وقت النسخة الاحتياطية</b>
+      ${bk.last ? `مضى ${bk.since} يوماً على آخر نسخة احتياطية.` : "لم تحفظ نسخة احتياطية من بياناتك بعد."}
+      احفظها في «الملفات» أو iCloud أو أرسلها لنفسك، حتى لا تضيع بياناتك إذا حذفت التطبيق أو غيّرت هاتفك.
+      <div class="btn-row" style="margin-top:6px"><button class="btn primary" data-act="export" style="margin-top:4px">تصدير الآن</button>
+      <button class="btn" data-act="snooze-backup" style="margin-top:4px">ذكّرني لاحقاً</button></div></div>` : "";
+  html += `<div class="card hero"><div class="label">مصروفات ${ymLabel(state.month)}</div>
+    <div class="big">${money(exp)}</div>
+    <div class="row"><div class="mini"><div class="label">الدخل</div><div class="v">${N(inc)}</div></div>
+    <div class="mini"><div class="label">الصافي</div><div class="v">${S(net)}</div></div></div></div>`;
+  if (budget > 0) {
+    const pct = regular / budget * 100, over = regular > budget;
+    html += `<div class="card"><h3>الميزانية الشهرية<span class="muted">${N(budget)}</span></h3>
+      <div class="bar"><i class="${over ? "over" : ""}" style="width:${Math.min(pct, 100)}%"></i></div>
+      <div class="split-legend"><span class="${over ? "danger" : ""}">${over ? `تجاوزت بـ ${money(regular - budget)}` : `المتبقي ${money(budget - regular)}`}</span>
+      <span class="muted">${Math.round(pct)}%</span></div>
+      ${exp > regular ? `<div class="muted" style="margin-top:4px">دون المصروفات الاستثنائية (${N(exp - regular)})</div>` : ""}</div>`;
+  }
+  if (exp > 0) {
+    const np = nec / exp * 100;
+    html += `<div class="card"><h3>ضروري أم غير ضروري؟</h3>
+      <div class="bar"><i class="nec" style="width:${np}%"></i><i class="unnec" style="width:${100 - np}%"></i></div>
+      <div class="split-legend"><span><span class="dot" style="background:var(--accent)"></span>ضروري ${N(nec)}</span>
+      <span><span class="dot" style="background:var(--warn)"></span>غير ضروري ${N(exp - nec)} (${Math.round(100 - np)}%)</span></div></div>`;
+    const cats = q(`SELECT c.name, SUM(e.amount) t, c.budget, c.id FROM expenses e JOIN categories c ON c.id=e.category_id
+                    WHERE e.date BETWEEN ? AND ? GROUP BY c.id ORDER BY t DESC`, [s, e]);
+    html += `<div class="card"><h3>حسب التصنيف</h3>` + cats.map(([name, t, cb, cid]) => {
+      const catReg = cb > 0 ? val("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE category_id=? AND date BETWEEN ? AND ? AND exceptional=0", [cid, s, e]) : 0;
+      const over = cb > 0 && catReg > cb;
+      return `<div class="catrow"><div class="ic">${catIcon(name)}</div><div class="nm">${esc(name)}
+        ${cb > 0 ? `<span class="tag ${over ? "danger" : ""}">${Math.round(catReg / cb * 100)}% من ميزانيته</span>` : ""}</div>
+        <div class="am">${N(t)}</div><div class="bar"><i class="${over ? "over" : ""}" style="width:${t / cats[0][1] * 100}%"></i></div></div>`;
+    }).join("") + `</div>`;
+  }
+  const recent = txRows(s, e, "all").slice(0, 5);
+  html += `<div class="card"><h3>آخر الحركات ${recent.length ? `<a href="#" data-act="tab" data-tab="tx">عرض الكل</a>` : ""}</h3>
+    ${recent.length ? `<div class="list" style="box-shadow:none;margin:0 -4px">${recent.map(txItem).join("")}</div>`
+      : `<div class="empty"><div class="e">📝</div>لا توجد حركات في هذا الشهر.<br>اضغط <b>+</b> لإضافة أول مصروف.</div>`}</div>`;
+  return html;
+}
+
+/* ---------- الحركات */
+function txRows(s, e, filter) {
+  const rows = [];
+  if (filter !== "inc")
+    for (const [id, d, amt, cat, sub, note, rid, exc, nec] of q(
+      `SELECT e.id, e.date, e.amount, c.name, COALESCE(s.name,''), e.note, e.recurring_id, e.exceptional, e.necessary
+       FROM expenses e JOIN categories c ON c.id=e.category_id LEFT JOIN subcategories s ON s.id=e.sub_id
+       WHERE e.date BETWEEN ? AND ?`, [s, e]))
+      rows.push({ kind: "exp", id, d, amt, title: cat + (sub ? ` › ${sub}` : ""), cat, note, rid, exc, nec });
+  if (filter !== "exp")
+    for (const [id, d, amt, src, note, rid] of q("SELECT id, date, amount, source, note, recurring_id FROM income WHERE date BETWEEN ? AND ?", [s, e]))
+      rows.push({ kind: "inc", id, d, amt, title: src || "دخل", note, rid });
+  return rows.sort((a, b) => b.d.localeCompare(a.d) || b.id - a.id);
+}
+function txItem(r) {
+  const inc = r.kind === "inc";
+  const tags = (r.rid ? `<span class="tag">🔁</span>` : "") + (r.exc ? `<span class="tag exc">★ استثنائي</span>` : "") +
+    (!inc && r.nec === 0 ? `<span class="tag">غير ضروري</span>` : "");
+  return `<button class="tx" data-act="edit" data-kind="${r.kind}" data-id="${r.id}">
+    <div class="ic ${inc ? "inc" : ""}">${inc ? "💰" : catIcon(r.cat)}</div>
+    <div class="body"><div class="t">${esc(r.title)}${tags}</div><div class="s">${esc(r.note || dayLabel(r.d))}</div></div>
+    <div class="a ${inc ? "inc" : ""}">${inc ? S(r.amt, true) : N(r.amt)}</div></button>`;
+}
+function renderTx() {
+  const [s, e] = monthRange(state.month);
+  const rows = txRows(s, e, state.txFilter);
+  const seg = [["all", "الكل"], ["exp", "المصروفات"], ["inc", "الدخل"]]
+    .map(([k, l]) => `<button class="${state.txFilter === k ? "on" : ""}" data-act="filter" data-f="${k}">${l}</button>`).join("");
+  if (!rows.length) return `<div class="seg">${seg}</div><div class="empty"><div class="e">🗂️</div>لا توجد حركات في ${ymLabel(state.month)}.</div>`;
+  const groups = {};
+  for (const r of rows) (groups[r.d] ||= []).push(r);
+  return `<div class="seg">${seg}</div>` + Object.entries(groups).map(([d, items]) => {
+    const out = items.filter(r => r.kind === "exp").reduce((t, r) => t + r.amt, 0);
+    return `<div class="day"><span>${dayLabel(d)}</span><span>${out ? S(-out) : ""}</span></div>
+      <div class="list">${items.map(txItem).join("")}</div>`;
+  }).join("");
+}
+
+/* ---------- أموالي */
+function renderWealth() {
+  const w = netWorth();
+  const gain = w.invest - w.investCost;
+  return `<div class="card hero"><div class="label">صافي الثروة</div><div class="big">${money(w.net)}</div>
+    <div class="row"><div class="mini"><div class="label">الحسابات</div><div class="v">${S(w.cash)}</div></div>
+    <div class="mini"><div class="label">الاستثمارات</div><div class="v">${N(w.invest)}</div></div></div></div>
+    <div class="card"><h3>الحسابات <a href="#" data-act="acc-new">+ حساب</a></h3>
+      ${w.accs.map(a => `<button class="acc" data-act="acc" data-id="${a.id}"><div><div class="n">${esc(a.name)}</div>
+        <div class="k">${ACCOUNT_KINDS[a.kind] || esc(a.kind)} • افتتاحي ${N(a.opening)}</div></div>
+        <div class="b ${a.balance < 0 ? "danger" : ""}">${S(a.balance)}</div></button>`).join("")}
+      ${w.accs.some(a => a.balance < 0) ? `<div class="note-box" style="margin:8px 0 0"><b>رصيد سالب؟</b>اضغط على الحساب وأدخل رصيده الافتتاحي.</div>` : ""}
+    </div>
+    <div class="card"><h3>ملخص</h3>
+      <div class="acc"><div class="n">الاستثمارات (القيمة الحالية)</div><div class="b">${N(w.invest)}</div></div>
+      ${w.investCost ? `<div class="acc"><div class="k">الربح / الخسارة غير المحققة</div><div class="b ${gain >= 0 ? "success" : "danger"}">${S(gain, true)}</div></div>` : ""}
+      <div class="acc"><div class="n">لي عند الآخرين</div><div class="b">${N(w.recv)}</div></div>
+      <div class="acc"><div class="n">عليّ للآخرين</div><div class="b ${w.pay ? "danger" : ""}">${N(w.pay)}</div></div>
+    </div>
+    <p class="muted" style="text-align:center">لإدارة الاستثمار والديون والتحويلات استخدم برنامج الكمبيوتر.</p>`;
+}
+
+/* ---------- الإعدادات */
+function renderSettings() {
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  const t = getSetting("mobile_theme", "auto");
+  const counts = [val("SELECT COUNT(*) FROM expenses"), val("SELECT COUNT(*) FROM income")];
+  return `${standalone ? "" : `<div class="note-box"><b>📲 ثبّت التطبيق على الشاشة الرئيسية</b>
+      في الآيفون: اضغط زر <b>المشاركة</b> في Safari ثم <b>«إضافة إلى الشاشة الرئيسية»</b>. وفي أندرويد: قائمة Chrome ← «تثبيت التطبيق».</div>`}
+    <div class="card"><h3>عام</h3>
+      <div class="field"><label>رمز العملة</label><input id="s-cur" value="${esc(getSetting("currency", ""))}" placeholder="مثال: د.ع"></div>
+      <div class="field"><label>الميزانية الشهرية</label><input id="s-bud" inputmode="decimal" value="${getBudget() || ""}" placeholder="0 = بدون"></div>
+      <div class="field"><label>المظهر</label><select id="s-theme">
+        <option value="auto" ${t === "auto" ? "selected" : ""}>تلقائي (حسب الهاتف)</option>
+        <option value="light" ${t === "light" ? "selected" : ""}>فاتح</option>
+        <option value="dark" ${t === "dark" ? "selected" : ""}>داكن</option></select></div>
+      <button class="btn primary" data-act="save-settings">حفظ</button></div>
+    <div class="card"><h3>النقل مع برنامج الكمبيوتر</h3>
+      <p class="muted" style="margin-top:0">الهاتف والكمبيوتر يستخدمان ملف النسخة الاحتياطية نفسه (.db). الاستيراد <b>يستبدل</b> بيانات الهاتف بالكامل، فاستخدم جهازاً واحداً للإدخال بين كل نقل وآخر.</p>
+      <p class="muted">${(() => { const b = backupStatus(); return b.last
+        ? `آخر نسخة احتياطية: ${b.since === 0 ? "اليوم" : b.since === 1 ? "أمس" : `منذ ${b.since} يوماً`} (${b.last})`
+        : "لم تُصدَّر نسخة احتياطية من الهاتف بعد."; })()}<br>يذكّرك التطبيق تلقائياً إذا مضى ${BACKUP_DAYS} يوماً دون نسخة احتياطية.</p>
+      <button class="btn primary" data-act="export">⬆️ تصدير نسخة احتياطية من الهاتف</button>
+      <button class="btn" data-act="import">⬇️ استيراد نسخة من الكمبيوتر</button>
+      <input type="file" id="import-file" accept=".db,application/octet-stream,application/x-sqlite3" hidden>
+      <button class="btn" data-act="undo-import" style="font-size:13px">↩️ استرجاع بيانات الهاتف قبل آخر استيراد</button></div>
+    <div class="card"><h3>الأمان</h3>
+      ${getSetting("pw_hash") ? `<p class="muted" style="margin-top:0">✅ التطبيق محمي بكلمة مرور.</p>
+        <div class="btn-row"><button class="btn" data-act="lock-now">🔒 قفل الآن</button><button class="btn danger" data-act="pw-remove">إزالة كلمة المرور</button></div>`
+        : `<p class="muted" style="margin-top:0">غير محمي بكلمة مرور.</p><button class="btn" data-act="pw-set">تعيين كلمة مرور</button>`}</div>
+    <div class="card"><h3>معلومات</h3>
+      <p class="muted" style="margin:0">المصروفات: ${counts[0]} • الدخل: ${counts[1]}<br>البيانات محفوظة في هذا الهاتف فقط، ولا تُرسل إلى أي مكان.<br>${APP_NAME} — نسخة الهاتف ${VERSION}</p>
+      <button class="btn danger" data-act="wipe">مسح بيانات الهاتف</button></div>`;
+}
+
+/* ================================================================ نافذة الإضافة والتعديل */
+const form = {};
+function openAdd(kind = "exp", row = null) {
+  const cats = categories();
+  Object.assign(form, { kind, id: row ? row.id : null, amount: "", cat: null, sub: null, nec: 1, acc: defaultAccount(),
+    date: todayISO(), note: "", exc: 0, source: "" });
+  if (row) Object.assign(form, row);
+  else if (cats.length) {
+    const last = +getSetting("mobile_last_cat", 0);
+    const c = cats.find(x => x.id === last) || cats.find(x => x.name !== "أخرى") || cats[0];
+    form.cat = c.id; form.nec = c.nec;
+    form.acc = +getSetting("mobile_last_acc", 0) && accounts().some(a => a.id === +getSetting("mobile_last_acc")) ? +getSetting("mobile_last_acc") : form.acc;
+  }
+  drawForm();
+}
+function drawForm() {
+  const cats = categories(), accs = accounts(), edit = !!form.id;
+  const cat = cats.find(c => c.id === form.cat);
+  const sources = q("SELECT source FROM income WHERE source<>'' GROUP BY source ORDER BY COUNT(*) DESC LIMIT 8").map(r => r[0]);
+  const body = form.kind === "exp" ? `
+      <div class="lbl">التصنيف</div><div class="chips">${cats.map(c =>
+        `<button class="chip ${c.id === form.cat ? "on" : ""}" data-act="f-cat" data-id="${c.id}">${catIcon(c.name)} ${esc(c.name)}</button>`).join("")}</div>
+      ${cat && cat.subs.length ? `<div class="lbl">الصنف</div><div class="chips"><button class="chip sm ${!form.sub ? "on" : ""}" data-act="f-sub" data-id="">بدون</button>${cat.subs.map(s =>
+        `<button class="chip sm ${s.id === form.sub ? "on" : ""}" data-act="f-sub" data-id="${s.id}">${esc(s.name)}</button>`).join("")}</div>` : ""}
+      <div class="lbl">النوع</div><div class="seg" style="margin:0"><button class="${form.nec ? "on" : ""}" data-act="f-nec" data-v="1">ضروري</button>
+        <button class="${!form.nec ? "on" : ""}" data-act="f-nec" data-v="0">غير ضروري</button></div>`
+    : `<div class="lbl">المصدر</div><input id="f-source" list="src-list" value="${esc(form.source)}" placeholder="مثال: راتب" style="width:100%">
+       <datalist id="src-list">${sources.map(s => `<option value="${esc(s)}">`).join("")}</datalist>
+       ${sources.length ? `<div class="chips" style="margin-top:8px">${sources.map(s => `<button class="chip sm" data-act="f-src" data-v="${esc(s)}">${esc(s)}</button>`).join("")}</div>` : ""}`;
+  const el = sheet(`${sheetHead(edit ? "تعديل" : "إضافة")}
+    ${edit ? "" : `<div class="seg"><button class="${form.kind === "exp" ? "on" : ""}" data-act="f-kind" data-v="exp">مصروف</button>
+      <button class="${form.kind === "inc" ? "on" : ""}" data-act="f-kind" data-v="inc">دخل</button></div>`}
+    <input id="f-amount" class="amount" inputmode="decimal" placeholder="0.00" value="${esc(form.amount)}" autocomplete="off">
+    ${body}
+    <div class="two" style="margin-top:12px"><div><div class="lbl" style="margin-top:0">الحساب</div><select id="f-acc">${accs.map(a =>
+      `<option value="${a.id}" ${a.id === form.acc ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
+      <div><div class="lbl" style="margin-top:0">التاريخ</div><input id="f-date" type="date" value="${form.date}"></div></div>
+    <div class="lbl">ملاحظة</div><input id="f-note" value="${esc(form.note)}" placeholder="اختياري" style="width:100%">
+    ${form.kind === "exp" ? `<label class="switch">مصروف استثنائي (كبير وغير متكرر)<input type="checkbox" id="f-exc" ${form.exc ? "checked" : ""}></label>` : ""}
+    <button class="btn primary" data-act="f-save">${edit ? "حفظ التعديل" : "إضافة"}</button>
+    ${edit ? `<button class="btn danger" data-act="f-delete">حذف</button>` : ""}`);
+  const a = $("#f-amount", el);
+  if (!edit && !form.amount) setTimeout(() => a.focus(), 250);
+}
+function readForm() {
+  const g = id => document.getElementById(id);
+  if (g("f-amount")) form.amount = g("f-amount").value;
+  if (g("f-acc")) form.acc = +g("f-acc").value;
+  if (g("f-date")) form.date = g("f-date").value;
+  if (g("f-note")) form.note = g("f-note").value;
+  if (g("f-exc")) form.exc = g("f-exc").checked ? 1 : 0;
+  if (g("f-source")) form.source = g("f-source").value;
+}
+async function saveForm() {
+  readForm();
+  const amount = parseAmount(form.amount);
+  if (!amount) return toast("أدخل مبلغاً صحيحاً أكبر من صفر", true);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(form.date)) return toast("اختر التاريخ", true);
+  const note = form.note.trim();
+  if (form.kind === "exp") {
+    if (!form.cat) return toast("اختر تصنيفاً", true);
+    if (form.id) run("UPDATE expenses SET date=?, amount=?, category_id=?, sub_id=?, necessary=?, note=?, exceptional=?, account_id=? WHERE id=?",
+      [form.date, amount, form.cat, form.sub || null, form.nec, note, form.exc, form.acc, form.id]);
+    else run("INSERT INTO expenses(date, amount, category_id, sub_id, necessary, note, exceptional, account_id) VALUES (?,?,?,?,?,?,?,?)",
+      [form.date, amount, form.cat, form.sub || null, form.nec, note, form.exc, form.acc]);
+    setSetting("mobile_last_cat", form.cat);
+  } else {
+    const src = form.source.trim();
+    if (!src) return toast("اكتب مصدر الدخل (مثال: راتب)", true);
+    if (form.id) run("UPDATE income SET date=?, amount=?, source=?, note=?, account_id=? WHERE id=?", [form.date, amount, src, note, form.acc, form.id]);
+    else run("INSERT INTO income(date, amount, source, note, account_id) VALUES (?,?,?,?,?)", [form.date, amount, src, note, form.acc]);
+  }
+  setSetting("mobile_last_acc", form.acc);
+  await persist();
+  const warn = !form.id && form.kind === "exp" && !form.exc ? budgetWarning(form.date, form.cat, amount) : "";
+  closeSheet();
+  state.month = form.date.slice(0, 7);
+  render();
+  if (warn) toast(warn, true, 6000);
+  else toast(form.id ? "تم حفظ التعديل ✓" : `تمت إضافة ${form.kind === "exp" ? "المصروف" : "الدخل"} ✓`);
+}
+function budgetWarning(d, cid, amount) {
+  const [s, e] = monthRange(d.slice(0, 7));
+  const [cname, cb] = q1("SELECT name, budget FROM categories WHERE id=?", [cid]);
+  const checks = [[`ميزانية ${cname}`, cb, val("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE category_id=? AND date BETWEEN ? AND ? AND exceptional=0", [cid, s, e])],
+    ["الميزانية الشهرية", getBudget(), val("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE date BETWEEN ? AND ? AND exceptional=0", [s, e])]];
+  const msgs = [];
+  for (const [name, budget, spent] of checks) {
+    if (budget <= 0) continue;
+    const before = spent - amount;
+    if (before <= budget && budget < spent) msgs.push(`⛔ تجاوزت ${esc(name)}: ${N(spent)} من ${N(budget)}`);
+    else if (before < budget * .8 && budget * .8 <= spent && spent <= budget) msgs.push(`⚠️ صرفت ${Math.round(spent / budget * 100)}% من ${esc(name)}`);
+  }
+  return msgs.join("<br>");
+}
+function openEdit(kind, id) {
+  if (kind === "exp") {
+    const [d, amt, cid, sid, nec, note, exc, acc] = q1("SELECT date, amount, category_id, sub_id, necessary, note, exceptional, account_id FROM expenses WHERE id=?", [id]);
+    openAdd("exp", { id, date: d, amount: String(amt), cat: cid, sub: sid, nec, note: note || "", exc, acc: acc || defaultAccount() });
+  } else {
+    const [d, amt, src, note, acc] = q1("SELECT date, amount, source, note, account_id FROM income WHERE id=?", [id]);
+    openAdd("inc", { id, date: d, amount: String(amt), source: src, note: note || "", acc: acc || defaultAccount() });
+  }
+}
+
+/* ---------- الحسابات */
+function openAccount(id) {
+  const a = id ? accounts().find(x => x.id === id) : { name: "", kind: "cash", opening: 0, od: todayISO() };
+  sheet(`${sheetHead(id ? "تعديل الحساب" : "حساب جديد")}
+    <div class="lbl">الاسم</div><input id="a-name" value="${esc(a.name)}" placeholder="مثال: البنك" style="width:100%">
+    <div class="lbl">النوع</div><select id="a-kind" style="width:100%">${Object.entries(ACCOUNT_KINDS).map(([k, l]) =>
+      `<option value="${k}" ${k === a.kind ? "selected" : ""}>${l}</option>`).join("")}</select>
+    <div class="two"><div><div class="lbl">الرصيد الافتتاحي</div><input id="a-open" inputmode="decimal" value="${a.opening || ""}" placeholder="0"></div>
+      <div><div class="lbl">بتاريخ</div><input id="a-date" type="date" value="${a.od}"></div></div>
+    <p class="muted">الرصيد الافتتاحي: المبلغ الذي كان في الحساب في ذلك التاريخ. تُحسب بعده كل العمليات المسجلة على الحساب.</p>
+    <button class="btn primary" data-act="acc-save" data-id="${id || ""}">حفظ</button>`);
+}
+async function saveAccount(id) {
+  const name = $("#a-name").value.trim();
+  if (!name) return toast("اكتب اسم الحساب", true);
+  let opening = String($("#a-open").value).trim();
+  opening = opening ? parseFloat(opening.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[,،\s]/g, "").replace("٫", ".")) : 0;
+  if (!isFinite(opening)) return toast("أدخل رقماً صحيحاً للرصيد", true);
+  const od = $("#a-date").value || todayISO(), kind = $("#a-kind").value;
+  try {
+    if (id) run("UPDATE accounts SET name=?, kind=?, opening=?, opening_date=? WHERE id=?", [name, kind, opening, od, id]);
+    else run("INSERT INTO accounts(name, kind, opening, opening_date) VALUES (?,?,?,?)", [name, kind, opening, od]);
+  } catch (e) { return toast("يوجد حساب بهذا الاسم", true); }
+  await persist(); closeSheet(); render(); toast("تم حفظ الحساب ✓");
+}
+
+/* ================================================================ النسخ الاحتياطي والنقل */
+async function exportDb() {
+  const name = `expenses_backup_${todayISO()}.db`;
+  const file = new File([db.export()], name, { type: "application/octet-stream" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); await markBackedUp(); render(); toast("تم حفظ النسخة الاحتياطية ✓"); return; }
+    catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  await markBackedUp(); render();
+  toast("تم تنزيل النسخة الاحتياطية ✓");
+}
+async function importDb(file) {
+  let nd;
+  try {
+    nd = new SQL.Database(new Uint8Array(await file.arrayBuffer()));
+    const tables = nd.exec("SELECT name FROM sqlite_master WHERE type='table'")[0]?.values.flat() || [];
+    if (!tables.includes("expenses") || !tables.includes("categories")) throw new Error();
+  } catch (e) { if (nd) nd.close(); return toast("هذا الملف ليس نسخة احتياطية صالحة", true); }
+  if (!confirm("سيتم استبدال كل بيانات الهاتف بمحتوى هذه النسخة.\n(ستُحفظ بيانات الهاتف الحالية ويمكنك استرجاعها)\n\nمتابعة؟")) { nd.close(); return; }
+  await idbPut("prev", db.export());
+  db.close(); db = nd; migrate(); applyRecurring();
+  await markBackedUp();   // البيانات المستوردة محفوظة أصلاً على الكمبيوتر
+  if (getSetting("pw_hash")) return showLock();
+  state.tab = "home"; render(); toast("تم الاستيراد بنجاح ✓");
+}
+async function undoImport() {
+  const prev = await idbGet("prev");
+  if (!prev) return toast("لا توجد بيانات سابقة للاسترجاع", true);
+  if (!confirm("استرجاع بيانات الهاتف كما كانت قبل آخر استيراد؟")) return;
+  const cur = db.export();
+  db.close(); db = new SQL.Database(prev); migrate(); await persist(); await idbPut("prev", cur);
+  render(); toast("تم الاسترجاع ✓");
+}
+
+/* ================================================================ القفل */
+function showLock() {
+  document.querySelectorAll(".lock, .toast, .sheet-wrap").forEach(l => l.remove());
+  const hint = getSetting("pw_hint");
+  const l = document.createElement("div");
+  l.className = "lock";
+  l.innerHTML = `<img src="icons/icon-192.png" alt=""><h2 style="margin:0">${APP_NAME}</h2>
+    <div class="muted">أدخل كلمة المرور للمتابعة</div>
+    <input type="password" id="lock-pw" autocomplete="current-password">
+    <div class="muted danger" id="lock-err" style="min-height:20px"></div>
+    ${hint ? `<div class="muted">تلميح: ${esc(hint)}</div>` : ""}
+    <button class="btn primary" id="lock-go">دخول</button>`;
+  document.body.appendChild(l);
+  const go = async () => {
+    $("#lock-go").textContent = "…";
+    if (await checkPassword($("#lock-pw").value)) { l.remove(); start(); }
+    else { $("#lock-err").textContent = "كلمة المرور غير صحيحة"; $("#lock-pw").value = ""; $("#lock-go").textContent = "دخول"; }
+  };
+  $("#lock-go").onclick = go;
+  $("#lock-pw").onkeydown = e => { if (e.key === "Enter") go(); };
+  setTimeout(() => $("#lock-pw").focus(), 200);
+}
+function openPasswordSheet() {
+  sheet(`${sheetHead("تعيين كلمة مرور")}
+    <div class="lbl">كلمة المرور</div><input type="password" id="pw1" style="width:100%" autocomplete="new-password">
+    <div class="lbl">تأكيد كلمة المرور</div><input type="password" id="pw2" style="width:100%" autocomplete="new-password">
+    <div class="lbl">تلميح (اختياري)</div><input id="pw-hint" style="width:100%">
+    <p class="muted">تنبيه: لا يمكن استرجاع كلمة المرور إذا نسيتها، فاحتفظ بنسخة احتياطية.</p>
+    <button class="btn primary" data-act="pw-save">حفظ</button>`);
+}
+
+/* ================================================================ الأحداث */
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]");
+  if (!b) return;
+  const act = b.dataset.act;
+  if (b.tagName === "A") e.preventDefault();
+  switch (act) {
+    case "tab": state.tab = b.dataset.tab; render(); scrollTo(0, 0); break;
+    case "month": state.month = ymAdd(state.month, +b.dataset.k); render(); break;
+    case "filter": state.txFilter = b.dataset.f; render(); break;
+    case "add": openAdd(state.txFilter === "inc" && state.tab === "tx" ? "inc" : "exp"); break;
+    case "edit": openEdit(b.dataset.kind, +b.dataset.id); break;
+    case "close": closeSheet(); break;
+    case "f-kind": readForm(); form.kind = b.dataset.v; drawForm(); break;
+    case "f-cat": {
+      readForm();
+      const c = categories().find(x => x.id === +b.dataset.id);
+      form.cat = c.id; form.sub = null; form.nec = c.nec; drawForm(); break;
+    }
+    case "f-sub": readForm(); form.sub = b.dataset.id ? +b.dataset.id : null; drawForm(); break;
+    case "f-nec": readForm(); form.nec = +b.dataset.v; drawForm(); break;
+    case "f-src": $("#f-source").value = b.dataset.v; break;
+    case "f-save": await saveForm(); break;
+    case "f-delete":
+      if (confirm("حذف هذه الحركة؟")) {
+        run(`DELETE FROM ${form.kind === "exp" ? "expenses" : "income"} WHERE id=?`, [form.id]);
+        await persist(); closeSheet(); render(); toast("تم الحذف");
+      }
+      break;
+    case "acc": openAccount(+b.dataset.id); break;
+    case "acc-new": openAccount(null); break;
+    case "acc-save": await saveAccount(b.dataset.id ? +b.dataset.id : null); break;
+    case "save-settings": {
+      const bud = $("#s-bud").value.trim();
+      const bv = bud ? parseFloat(bud.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[,،\s]/g, "")) : 0;
+      if (!isFinite(bv) || bv < 0) return toast("أدخل رقماً صحيحاً للميزانية", true);
+      setSetting("currency", $("#s-cur").value.trim()); setSetting("budget", bv); setSetting("mobile_theme", $("#s-theme").value);
+      await persist(); render(); toast("تم حفظ الإعدادات ✓"); break;
+    }
+    case "export": await exportDb(); break;
+    case "snooze-backup": {
+      const d = new Date(Date.now() + SNOOZE_DAYS * 864e5);
+      setSetting("mobile_backup_snooze", isoOf(d)); await persist(); render();
+      toast(`سنذكّرك بعد ${SNOOZE_DAYS} أيام`); break;
+    }
+    case "import": $("#import-file").click(); break;
+    case "undo-import": await undoImport(); break;
+    case "lock-now": showLock(); break;
+    case "pw-set": openPasswordSheet(); break;
+    case "pw-save": {
+      const p1 = $("#pw1").value, p2 = $("#pw2").value;
+      if (p1.length < 4) return toast("كلمة المرور 4 أحرف على الأقل", true);
+      if (p1 !== p2) return toast("كلمتا المرور غير متطابقتين", true);
+      await setPassword(p1, $("#pw-hint").value.trim()); await persist(); closeSheet(); render(); toast("تم تعيين كلمة المرور ✓"); break;
+    }
+    case "pw-remove": {
+      const pw = prompt("أدخل كلمة المرور الحالية:");
+      if (pw == null) break;
+      if (!(await checkPassword(pw))) return toast("كلمة المرور غير صحيحة", true);
+      run("DELETE FROM settings WHERE key IN ('pw_salt','pw_hash','pw_hint')"); await persist(); render(); toast("تمت إزالة كلمة المرور"); break;
+    }
+    case "wipe":
+      if (prompt("سيتم حذف كل بيانات الهاتف. للتأكيد اكتب: تأكيد") === "تأكيد") {
+        await idbPut("prev", db.export());
+        db.close(); db = new SQL.Database(); migrate(); await persist(); state.tab = "home"; render(); toast("تم مسح البيانات");
+      }
+      break;
+  }
+});
+document.addEventListener("change", e => {
+  if (e.target.id === "import-file" && e.target.files[0]) { importDb(e.target.files[0]); e.target.value = ""; }
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.target.closest(".sheet") && e.target.tagName === "INPUT" && e.target.type !== "date") {
+    const save = $(".sheet [data-act='f-save'], .sheet [data-act='acc-save'], .sheet [data-act='pw-save']");
+    if (save) { e.preventDefault(); save.click(); }
+  }
+});
+// القفل تلقائياً بعد دقيقتين في الخلفية
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) state.lockedAt = Date.now();
+  else if (db && getSetting("pw_hash") && state.lockedAt && Date.now() - state.lockedAt > 120000 && !$(".lock")) showLock();
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => db && applyTheme());
+
+/* ================================================================ البدء */
+function start() {
+  state.month = todayISO().slice(0, 7);
+  const n = applyRecurring();
+  if (n) persist();
+  render();
+  if (n) toast(`تم تسجيل ${n} عملية متكررة مستحقة تلقائياً`);
+}
+async function init() {
+  try {
+    SQL = await initSqlJs({ locateFile: f => f });
+    const saved = await idbGet("db");
+    db = saved ? new SQL.Database(saved) : new SQL.Database();
+    migrate();
+    if (!saved) await persist();
+    applyTheme();
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    if (getSetting("pw_hash")) showLock(); else start();
+  } catch (err) {
+    $("#app").innerHTML = `<div class="empty"><div class="e">⚠️</div>تعذر تشغيل التطبيق.<br><span class="muted">${esc(err.message || err)}</span></div>`;
+    console.error(err);
+  }
+  if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+init();
