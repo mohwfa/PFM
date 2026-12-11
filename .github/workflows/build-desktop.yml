@@ -1,0 +1,71 @@
+# يبني ملف PersonalFinance.exe تلقائياً على ويندوز عند كل تحديث لنسخة سطح المكتب،
+# وينشره في صفحة Releases برابط تنزيل ثابت:
+# https://github.com/mohwfa/PFM/releases/latest/download/PersonalFinance.exe
+name: بناء نسخة سطح المكتب
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/build-desktop.yml"
+  workflow_dispatch:   # تشغيل يدوي من تبويب Actions
+
+permissions:
+  contents: write      # لإنشاء الإصدار (Release) ورفع الملف
+
+concurrency:
+  group: build-desktop
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: تثبيت PyInstaller
+        run: python -m pip install --disable-pip-version-check pyinstaller==6.22.3
+
+      - name: فحص البرنامج
+        run: python -m py_compile expenses.py
+
+      - name: بناء PersonalFinance.exe
+        run: >
+          python -m PyInstaller --noconfirm --onefile --windowed --name PersonalFinance
+          --icon app.ico --add-data "app.ico;." --add-data "app.png;." expenses.py
+
+      - name: التأكد من الملف الناتج
+        shell: pwsh
+        run: |
+          $f = Get-Item dist/PersonalFinance.exe
+          "PersonalFinance.exe: {0:N1} MB" -f ($f.Length / 1MB)
+          if ($f.Length -lt 5MB) { throw "حجم الملف أصغر من المتوقع" }
+
+      - name: نشر الإصدار
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-${{ github.run_number }}
+          name: نسخة سطح المكتب — بناء ${{ github.run_number }}
+          make_latest: true
+          files: |
+            desktop/dist/PersonalFinance.exe
+            desktop/دليل_البدء_السريع.pdf
+          body: |
+            ## المدير المالي الشخصي — نسخة سطح المكتب
+
+            **للتنزيل:** اضغط على `PersonalFinance.exe` في قائمة الملفات أدناه.
+
+            - يعمل على **ويندوز 10 و11** (64 بت) مباشرة، دون تثبيت Python أو أي برنامج آخر.
+            - عند أول تشغيل قد تظهر رسالة «Windows protected your PC»: اضغط **More info** ثم **Run anyway**، لأن البرنامج غير موقّع رقمياً.
+            - إذا كانت لديك نسخة سابقة، فاستبدلها بهذه. بياناتك محفوظة خارج البرنامج ولن تتأثر.
+            - دليل المستخدم مرفق: `دليل_البدء_السريع.pdf`.
+
+            **نسخة الهاتف:** https://mohwfa.github.io/PFM/
