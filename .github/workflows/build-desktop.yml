@@ -49,6 +49,10 @@ jobs:
           "PersonalFinance.exe: {0:N1} MB" -f ($f.Length / 1MB)
           if ($f.Length -lt 5MB) { throw "حجم الملف أصغر من المتوقع" }
 
+      - name: تجهيز الدليل باسم إنجليزي (GitHub لا يقبل الأسماء العربية في ملفات الإصدارات)
+        shell: pwsh
+        run: Copy-Item "دليل_البدء_السريع.pdf" "dist/PFM-Quick-Start-Guide-AR.pdf"
+
       - name: نشر الإصدار
         uses: softprops/action-gh-release@v2
         with:
@@ -57,7 +61,7 @@ jobs:
           make_latest: true
           files: |
             desktop/dist/PersonalFinance.exe
-            desktop/دليل_البدء_السريع.pdf
+            desktop/dist/PFM-Quick-Start-Guide-AR.pdf
           body: |
             ## المدير المالي الشخصي — نسخة سطح المكتب
 
@@ -66,6 +70,6 @@ jobs:
             - يعمل على **ويندوز 10 و11** (64 بت) مباشرة، دون تثبيت Python أو أي برنامج آخر.
             - عند أول تشغيل قد تظهر رسالة «Windows protected your PC»: اضغط **More info** ثم **Run anyway**، لأن البرنامج غير موقّع رقمياً.
             - إذا كانت لديك نسخة سابقة، فاستبدلها بهذه. بياناتك محفوظة خارج البرنامج ولن تتأثر.
-            - دليل المستخدم مرفق: `دليل_البدء_السريع.pdf`.
+            - دليل البدء السريع (بالعربية) مرفق: `PFM-Quick-Start-Guide-AR.pdf`.
 
             **نسخة الهاتف:** https://mohwfa.github.io/PFM/
