@@ -141,7 +141,15 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   const pick = String(await device.shell("dumpsys window | grep -E 'mCurrentFocus' | head -1"));
   console.log("بعد تصدير Excel:", pick.trim());
   check("نافذة حفظ ملف Excel", /documentsui|DocumentsActivity|files/i.test(pick), pick.trim());
-  await device.shell("input keyevent KEYCODE_BACK"); await sleep(1200);
+  // الرجوع حتى يعود التطبيق إلى الواجهة (نافذة الملفات قد تحتاج أكثر من ضغطة)
+  const focusApp = async () => {
+    for (let i = 0; i < 4; i++) {
+      if (String(await device.shell("dumpsys window | grep -E 'mCurrentFocus' | head -1")).includes(PKG)) return true;
+      await device.shell("input keyevent KEYCODE_BACK"); await sleep(1200);
+    }
+    return String(await device.shell("dumpsys window | grep -E 'mCurrentFocus' | head -1")).includes(PKG);
+  };
+  check("العودة إلى التطبيق بعد نافذة الحفظ", await focusApp());
   await C('[data-act="export-data"]'); await C('[data-act="exp-pdf"]');
   await sleep(3500);
   await shot("13_print");
@@ -152,6 +160,8 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   check("التطبيق ما زال يعمل بعد التصدير", String(await device.shell("dumpsys activity activities | grep -i resumed")).includes(PKG));
 
   check("لا أخطاء في الصفحة", errors.length === 0, errors.join(" | "));
+  if (results.some(r => !r.ok)) console.log("سجل الأعطال:\n" + String(await device.shell("logcat -d -b crash")).slice(-4000) +
+    "\n" + String(await device.shell(`logcat -d -t 400 | grep -iE 'AndroidRuntime|${PKG}|printspooler|chromium' | tail -60`)));
   fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify({ results, errors }, null, 2));
   await device.close();
   const failed = results.filter(r => !r.ok);
