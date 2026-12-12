@@ -63,9 +63,15 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   // 3) زر الرجوع: يغلق النافذة، ثم يعود للرئيسية
   await page.click(".fab");
   await page.waitForSelector(".sheet-wrap");
-  await device.shell("input keyevent KEYCODE_BACK");
-  await sleep(500);
-  check("الرجوع يغلق النافذة", !(await page.$(".sheet-wrap")));
+  await sleep(800);
+  // الضغطة الأولى قد تُخفي لوحة المفاتيح فقط (سلوك أندرويد المعتاد)، والثانية تغلق النافذة
+  let presses = 0;
+  while ((await page.$(".sheet-wrap")) && presses < 3) {
+    await device.shell("input keyevent KEYCODE_BACK"); presses++;
+    await sleep(800);
+  }
+  check("الرجوع يغلق النافذة", !(await page.$(".sheet-wrap")), `(${presses} ضغطة)`);
+  check("التطبيق ما زال مفتوحاً", String(await device.shell("dumpsys activity activities | grep -i resumed")).includes(PKG));
   await page.click('[data-act="tab"][data-tab="settings"]');
   await sleep(400);
   await shot("5_settings");
