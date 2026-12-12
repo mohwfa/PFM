@@ -184,6 +184,8 @@ nav.bottom .fab { width: 56px; height: 56px; border-radius: 50%; background: var
 .wizard .chips { justify-content: center; margin: 10px 0 4px; }
 .wizard .lbl, .wizard .muted { text-align: start; }
 .wizard .muted { line-height: 1.8; }
+.wizard .wz-acc { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 6px; margin: 8px 0; }
+.wizard .wz-acc input, .wizard .wz-acc select { width: 100%; min-width: 0; font-size: 15px; }
 .wizard .dots { display: flex; justify-content: center; gap: 6px; margin-top: 4px; }
 .wizard .dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--track); }
 .wizard .dots span.on { background: var(--accent); width: 22px; border-radius: 99px; }

@@ -4,7 +4,7 @@
 "use strict";
 
 const APP_NAME = "المدير المالي الشخصي";
-const VERSION = "1.5";
+const VERSION = "1.6";
 const BACKUP_DAYS = 14;   // التذكير بالنسخ الاحتياطي بعد هذه المدة
 const SNOOZE_DAYS = 3;    // «ذكّرني لاحقاً»
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
@@ -570,6 +570,10 @@ function renderHome() {
       احفظها في «الملفات» أو iCloud أو أرسلها لنفسك، حتى لا تضيع بياناتك إذا حذفت التطبيق أو غيّرت هاتفك.
       <div class="btn-row" style="margin-top:6px"><button class="btn primary" data-act="export" style="margin-top:4px">تصدير الآن</button>
       <button class="btn" data-act="snooze-backup" style="margin-top:4px">ذكّرني لاحقاً</button></div></div>` : "";
+  if (getSetting("onboarded") && !accounts().some(a => a.opening))
+    html += `<div class="note-box"><b>💰 سجّل الرصيد الافتتاحي لحساباتك</b>
+      المبلغ الذي كان معك عند بدء الاستخدام يُسجَّل «رصيداً افتتاحياً» من «أموالي»، لا دخلاً، حتى لا يتضخم دخلك في التقارير.
+      <div class="btn-row" style="margin-top:6px"><button class="btn primary" data-act="tab" data-tab="wealth" style="margin-top:4px">أموالي</button></div></div>`;
   html += `<div class="card hero"><div class="label">مصروفات ${ymLabel(state.month)}</div>
     <div class="big">${money(exp)}</div>
     ${(() => { const c = monthCompare(state.month); if (!c || (!c.cur && !c.old)) return "";
@@ -813,23 +817,56 @@ function openWizard(step = 0) {
     `<h2>مرحباً بك 👋</h2><p class="muted">خطوتان سريعتان لتجهيز التطبيق. ما عملتك؟</p>
      <div class="chips">${curs.map(c => `<button class="chip ${c === cur ? "on" : ""}" data-act="wz-cur" data-v="${esc(c)}">${esc(c)}</button>`).join("")}</div>
      <div class="lbl">أو اكتبها</div><input id="wz-cur" value="${esc(cur)}" placeholder="مثال: ر.س" style="width:100%">`,
-    `<h2>ما رصيدك الحالي؟</h2><p class="muted">المبلغ النقدي الموجود معك الآن، ليبدأ حساب «النقد» منه. يمكنك إضافة حسابات أخرى لاحقاً من «أموالي».</p>
-     <input id="wz-bal" class="amount" inputmode="decimal" placeholder="0.00" autocomplete="off">`,
+    `<h2>أرصدتك الافتتاحية</h2><p class="muted">اكتب المبلغ الموجود الآن في كل حساب: النقد معك، ورصيد البنك، والمحفظة.
+     هذا <b>رصيد افتتاحي</b> تبدأ منه حساباتك من اليوم، <b>ولا يُحسب دخلاً</b> ولا يظهر في التقارير.</p>
+     ${wzAccRows().map((r, i) => `<div class="wz-acc">
+       <input id="wz-an${i}" value="${esc(r.name)}" placeholder="اسم الحساب" autocomplete="off">
+       <select id="wz-ak${i}">${Object.entries(ACCOUNT_KINDS).map(([k, l]) => `<option value="${k}" ${k === r.kind ? "selected" : ""}>${l}</option>`).join("")}</select>
+       <input id="wz-bal${i}" inputmode="decimal" value="${esc(r.bal)}" placeholder="0.00" autocomplete="off"></div>`).join("")}
+     ${wzAccRows().length < 6 ? `<button class="btn" data-act="wz-addacc" style="font-size:13px">+ حساب آخر (بنك، محفظة...)</button>` : ""}`,
     `<h2>كل شيء جاهز ✓</h2><p class="muted">• اضغط <b>+</b> لإضافة مصروف أو دخل.<br>• المصروفات التي تكررها تظهر لاحقاً كأزرار ⭐ تُسجَّل بلمسة واحدة.<br>
      • الرئيسية تقارن مصروفاتك بالشهر الماضي.<br>• صدّر نسخة احتياطية وادمجها مع برنامج الكمبيوتر من «الإعدادات».</p>`,
   ];
   sheet(`<div class="grab"></div><div class="wizard"><div class="dots">${dots}</div>${steps[step]}
     <button class="btn primary" data-act="wz-next" data-step="${step}">${step === 2 ? "ابدأ الاستخدام" : "التالي"}</button>
     ${step < 2 ? `<button class="btn" data-act="wz-skip" style="font-size:13px">تخطي</button>` : ""}</div>`);
-  const inp = $("#wz-bal");
-  if (inp) setTimeout(() => inp.focus(), 250);
+  const inp = $(`#wz-bal${wzAccRows().length - 1}`);
+  if (inp && step === 1) setTimeout(() => inp.focus(), 250);
+}
+// صفوف الأرصدة الافتتاحية في المعالج: الأول هو الحساب الافتراضي (النقد)
+let wzAccs = null;
+function wzAccRows() {
+  if (!wzAccs) {
+    const a = accounts().find(x => x.id === defaultAccount()) || { name: "النقد", kind: "cash", opening: 0 };
+    wzAccs = [{ name: a.name, kind: a.kind, bal: a.opening ? String(a.opening) : "" }];
+  }
+  return wzAccs;
+}
+function readWzAccs() {
+  wzAccRows().forEach((r, i) => {
+    if (!$(`#wz-an${i}`)) return;
+    r.name = $(`#wz-an${i}`).value.trim(); r.kind = $(`#wz-ak${i}`).value; r.bal = $(`#wz-bal${i}`).value;
+  });
+}
+function saveWzAccs() {
+  readWzAccs();
+  const today = todayISO(), names = new Set(accounts().map(a => a.name));
+  wzAccRows().forEach((r, i) => {
+    const bal = parseAmount(r.bal) || 0;
+    if (i === 0) {
+      const a = accounts().find(x => x.id === defaultAccount());
+      run("UPDATE accounts SET name=?, kind=?, opening=?, opening_date=? WHERE id=?",
+        [r.name || a.name, r.kind, bal, Math.abs(bal - a.opening) > 0.005 ? today : a.od, a.id]);
+    } else if (r.name && !names.has(r.name)) {
+      run("INSERT INTO accounts(name, kind, opening, opening_date) VALUES (?,?,?,?)", [r.name, r.kind, bal, today]);
+      names.add(r.name);
+    }
+  });
+  wzAccs = null;
 }
 async function wizardNext(step) {
   if (step === 0) setSetting("currency", ($("#wz-cur").value || "").trim());
-  if (step === 1) {
-    const v = parseAmount($("#wz-bal").value);
-    if (v) run("UPDATE accounts SET opening=?, opening_date=? WHERE id=?", [v, todayISO(), defaultAccount()]);
-  }
+  if (step === 1) saveWzAccs();
   if (step === 2) { setSetting("onboarded", "1"); await persist(); closeSheet(); render(); return toast("جاهز! اضغط + لإضافة أول مصروف ✓"); }
   await persist();
   openWizard(step + 1);
@@ -1044,6 +1081,7 @@ document.addEventListener("click", async e => {
     case "wz-cur": $("#wz-cur").value = b.dataset.v;
       document.querySelectorAll("[data-act='wz-cur']").forEach(x => x.classList.toggle("on", x === b)); break;
     case "wz-next": await wizardNext(+b.dataset.step); break;
+    case "wz-addacc": readWzAccs(); wzAccRows().push(wzAccRows().length === 1 ? { name: "البنك", kind: "bank", bal: "" } : { name: "", kind: "wallet", bal: "" }); openWizard(1); break;
     case "wz-skip": setSetting("onboarded", "1"); await persist(); closeSheet(); render(); break;
     case "wizard": openWizard(0); break;
     case "f-save": await saveForm(); break;

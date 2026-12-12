@@ -951,6 +951,26 @@ class ExpensesApp(tk.Tk):
         poll()
 
     # ------------------------------------------------------------ معالج البدء
+    def save_opening_rows(self, rows):
+        """يحفظ الأرصدة الافتتاحية من المعالج: الصف الأول هو الحساب الافتراضي، والبقية حسابات جديدة."""
+        today = date.today().isoformat()
+        kinds = {v: k for k, v in ACCOUNT_KINDS.items()}
+        existing = {a[1]: a for a in self.db.accounts()}
+        for i, (v_name, v_kind, v_amt) in enumerate(rows):
+            name = v_name.get().strip()
+            try:
+                bal = parse_amount(v_amt.get()) if v_amt.get().strip() not in ("", "0") else 0.0
+            except ValueError:
+                bal = 0.0
+            kind = kinds.get(v_kind.get(), "other")
+            if i == 0:
+                aid = self.db.default_account()
+                a = next(r for r in self.db.accounts() if r[0] == aid)
+                self.db.update_account(aid, name or a[1], kind, bal, today if abs(bal - a[3]) > 0.005 else a[4], a[5] or "")
+            elif name and name not in existing:
+                self.db.add_account(name, kind, bal, today)
+                existing[name] = True
+
     def first_run(self):
         if not self.winfo_exists():
             return
@@ -961,7 +981,12 @@ class ExpensesApp(tk.Tk):
         w.transient(self)
         set_app_icon(w)
         v_cur = tk.StringVar(value=self.db.get_setting("currency", ""))
-        v_bal = tk.StringVar(value="0")
+        # الأرصدة الافتتاحية: حساب «النقد» الموجود + أي حسابات أخرى (بنك، محفظة...)
+        first = next((r for r in self.db.accounts() if r[0] == self.db.default_account()), None)
+        kind_labels = list(ACCOUNT_KINDS.values())
+        acc_rows = [(tk.StringVar(value=first[1] if first else "النقد"),
+                     tk.StringVar(value=ACCOUNT_KINDS.get(first[2], "نقد") if first else "نقد"),
+                     tk.StringVar(value=f"{first[3]:g}" if first and first[3] else ""))]
         v_theme = tk.StringVar(value=THEME_LABELS.get(self.db.get_setting("theme") or "auto"))
         steps = []
         box = tk.Frame(w, bg=C["card"], padx=px(28), pady=px(22))
@@ -983,14 +1008,7 @@ class ExpensesApp(tk.Tk):
             if not skip:
                 self.db.set_setting("currency", v_cur.get().strip())
                 self.db.set_setting("theme", THEME_VALUES.get(v_theme.get(), "auto"))
-                try:
-                    bal = parse_amount(v_bal.get()) if v_bal.get().strip() not in ("", "0") else 0
-                except ValueError:
-                    bal = 0
-                if bal:
-                    aid = self.db.default_account()
-                    a = next(r for r in self.db.accounts() if r[0] == aid)
-                    self.db.update_account(aid, a[1], a[2], bal, date.today().isoformat(), a[5] or "")
+                self.save_opening_rows(acc_rows)
             self.db.set_setting("onboarded", "1")
             w.destroy()
             self.reload_all(select="home")
@@ -1031,13 +1049,43 @@ class ExpensesApp(tk.Tk):
             return cb
 
         def step_balance(h):
-            tk.Label(h, text="المبلغ الموجود معك الآن:", bg=C["card"], fg=C["text"],
-                     font=(FONT, 10)).pack(side="right")
-            e = ttk.Entry(h, textvariable=v_bal, width=14, justify="center")
-            e.pack(side="right", padx=px(8))
-            e.select_range(0, "end")
-            tk.Label(h, text=v_cur.get(), bg=C["card"], fg=C["muted"], font=(FONT, 10)).pack(side="right")
-            return e
+            head = tk.Frame(h, bg=C["card"])
+            head.pack(fill="x")
+            for txt, wd in (("الحساب", 18), ("النوع", 16), ("الرصيد الآن", 14)):
+                tk.Label(head, text=txt, bg=C["card"], fg=C["muted"], font=(FONT, 9), width=wd,
+                         anchor="e").pack(side="right", padx=px(3))
+            rows_box = tk.Frame(h, bg=C["card"])
+            rows_box.pack(fill="x")
+            entries = []
+
+            def draw():
+                for c in rows_box.winfo_children():
+                    c.destroy()
+                entries.clear()
+                for v_name, v_kind, v_amt in acc_rows:
+                    r = tk.Frame(rows_box, bg=C["card"])
+                    r.pack(fill="x", pady=px(3))
+                    ttk.Entry(r, textvariable=v_name, width=18, justify="right").pack(side="right", padx=px(3))
+                    ttk.Combobox(r, textvariable=v_kind, state="readonly", width=14, justify="right",
+                                 values=kind_labels).pack(side="right", padx=px(3))
+                    e = ttk.Entry(r, textvariable=v_amt, width=14, justify="center")
+                    e.pack(side="right", padx=px(3))
+                    entries.append(e)
+                add_btn.configure(state="normal" if len(acc_rows) < 6 else "disabled")
+                w.update_idletasks()
+
+            def add_row():
+                n = len(acc_rows)
+                acc_rows.append((tk.StringVar(value="البنك" if n == 1 else ""),
+                                 tk.StringVar(value="حساب مصرفي" if n == 1 else "محفظة إلكترونية"),
+                                 tk.StringVar()))
+                draw()
+                entries[-1].focus_set()
+
+            add_btn = ttk.Button(h, text="+ حساب آخر (بنك، محفظة...)", style="Small.TButton", command=add_row)
+            add_btn.pack(anchor="e", pady=(px(6), 0))
+            draw()
+            return entries[0]
 
         def step_done(h):
             tk.Label(h, text="• Ctrl+N لإضافة مصروف بسرعة، و Ctrl+I لإضافة دخل\n"
@@ -1049,8 +1097,9 @@ class ExpensesApp(tk.Tk):
         steps.extend([
             ("مرحباً بك في المدير المالي الشخصي 👋", "خطوتان سريعتان لتجهيز التطبيق. اختر عملتك أولاً "
              "(يمكنك تغيير كل شيء لاحقاً من الإعدادات).", step_currency),
-            ("ما رصيدك الحالي؟", "اكتب المبلغ النقدي الموجود معك الآن ليبدأ حساب «النقد» منه. "
-             "يمكنك إضافة حسابات مصرفية ومحافظ لاحقاً من صفحة «أموالي».", step_balance),
+            ("أرصدتك الافتتاحية", "اكتب المبلغ الموجود الآن في كل حساب: النقد معك، ورصيد البنك، والمحفظة. "
+             "هذا «رصيد افتتاحي» تبدأ منه حساباتك من اليوم، ولا يُحسب دخلاً ولا يظهر في التقارير. "
+             "ويمكنك تعديله لاحقاً من «أموالي ← الحسابات والأرصدة».", step_balance),
             ("كل شيء جاهز ✓", "بعض النصائح للبداية:", step_done),
         ])
         w.protocol("WM_DELETE_WINDOW", lambda: finish(skip=True))
@@ -1242,6 +1291,9 @@ class ExpensesApp(tk.Tk):
         overdue = sum(1 for l in self.db.loans() if l[5] and l[5] < today.isoformat() and l[4] - l[8] > 0.005)
         if overdue:
             alerts.append(("warn", f"⚠ لديك {overdue} دين تجاوز موعد استحقاقه (صفحة أموالي)"))
+        if not any(a[3] for a in self.db.accounts()):
+            alerts.append(("warn", "💰 سجّل الرصيد الافتتاحي لحساباتك (أموالي ← الحسابات والأرصدة) — "
+                                   "لا تسجّله دخلاً، حتى لا يتضخم دخلك في التقارير"))
         last_bk = self.db.get_setting("last_backup")
         if self.db.counts()["expenses"] > 20 and (not last_bk or last_bk < (today - timedelta(days=30)).isoformat()):
             alerts.append(("muted", "💾 لم تحفظ نسخة احتياطية منذ أكثر من شهر (الإعدادات ← النسخ الاحتياطي)"))
