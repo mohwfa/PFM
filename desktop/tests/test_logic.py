@@ -161,6 +161,79 @@ class TestMerge(Base):
         self.assertEqual(self.db.counts()["expenses"], 0)
 
 
+class TestForeignLoans(Base):
+    """الديون بعملة أجنبية: من حساب محلي بسعر الصرف، أو من مدخرات العملة نفسها."""
+    def setUp(self):
+        super().setUp()
+        self.cash = self.db.default_account()
+        self.db.update_account(self.cash, "النقد", "cash", 10000, "2026-01-01")
+        self.usd = self.db.add_asset("دولاراتي", "عملات أجنبية", "دولار")
+        self.db.add_asset_tx(self.usd, "2026-02-01", "buy", 1000, 3750, self.cash)
+
+    def bal(self):
+        return self.db.balances()[self.cash]
+
+    def test_lend_from_account_converts_at_rate(self):
+        lid = self.db.add_loan("lent", "سامي", "2026-03-01", 200, None, self.cash, currency="دولار", rate=3.8)
+        self.assertAlmostEqual(self.bal(), 10000 - 3750 - 760)
+        self.db.add_loan_payment(lid, "2026-04-01", 200, self.cash, rate=3.85)
+        self.assertAlmostEqual(self.bal(), 10000 - 3750 + 10)
+        l = next(x for x in self.db.loans() if x[0] == lid)
+        self.assertAlmostEqual(self.db.loan_fx(l)["realized"], 10)
+        self.assertEqual(self.db.holding(self.usd)["qty"], 1000)   # المدخرات لم تتأثر
+
+    def test_lend_from_savings_moves_quantity_not_cash(self):
+        lid = self.db.add_loan("lent", "خالد", "2026-03-01", 400, None, self.cash, currency="دولار",
+                               rate=3.75, asset=self.usd)
+        self.assertAlmostEqual(self.bal(), 10000 - 3750)            # لا أثر على الحساب
+        l = next(x for x in self.db.loans() if x[0] == lid)
+        self.assertIsNone(l[6])
+        self.assertEqual(l[13], self.usd)
+        h = self.db.holding(self.usd)
+        self.assertEqual(h["qty"], 600)
+        self.assertAlmostEqual(h["cost"], 2250)                    # خرجت بمتوسط التكلفة
+        self.assertAlmostEqual(h["realized"], 0)
+        # السعر يرتفع: المتبقي يُقيَّم بالسعر الحالي
+        self.db.add_asset_price(self.usd, "2026-05-01", 3.9)
+        nw = self.db.net_worth()
+        self.assertAlmostEqual(nw["receivable"], 400 * 3.9)
+        self.assertAlmostEqual(nw["invest"], 600 * 3.9)
+        # استرداد إلى المدخرات
+        self.db.add_loan_payment(lid, "2026-06-01", 100, None, rate=3.9, asset=self.usd)
+        self.assertEqual(self.db.holding(self.usd)["qty"], 700)
+        self.assertEqual(self.db.asset_loan_usage(self.usd), 2)
+        keys = {o[0][0] for o in self.db.asset_ops(self.usd)}
+        self.assertTrue({"L", "P"} <= keys)
+
+    def test_borrow_into_savings_and_repay(self):
+        lid = self.db.add_loan("borrowed", "البنك", "2026-03-01", 500, None, None, currency="دولار", rate=3.7,
+                               asset=self.usd)
+        self.assertEqual(self.db.holding(self.usd)["qty"], 1500)
+        self.assertAlmostEqual(self.db.net_worth()["payable"], 500 * 3.75)   # لا سعر محدَّث: آخر سعر شراء
+        self.db.add_loan_payment(lid, "2026-04-01", 500, self.cash, rate=3.8)
+        self.assertAlmostEqual(self.bal(), 10000 - 3750 - 1900)
+        self.assertAlmostEqual(self.db.net_worth()["payable"], 0)
+
+    def test_local_loans_unchanged(self):
+        lid = self.db.add_loan("lent", "أحمد", "2026-03-01", 1000, None, self.cash)
+        l = next(x for x in self.db.loans() if x[0] == lid)
+        self.assertEqual((l[11], l[12]), ("", 1.0))
+        self.assertAlmostEqual(self.bal(), 10000 - 3750 - 1000)
+        self.assertAlmostEqual(self.db.net_worth()["receivable"], 1000)
+
+    def test_merge_keeps_currency_and_savings_link(self):
+        lid = self.db.add_loan("lent", "خالد", "2026-03-01", 300, None, None, currency="دولار", rate=3.75,
+                               asset=self.usd)
+        self.db.add_loan_payment(lid, "2026-04-01", 100, None, rate=3.8, asset=self.usd)
+        self.db2 = self.new_db("b.db")
+        self.db2.merge_from(self.db.path)
+        l2 = self.db2.loans()[0]
+        self.assertEqual((l2[11], l2[12], l2[14]), ("دولار", 3.75, "دولاراتي"))
+        h1, h2 = self.db.holding(self.usd), self.db2.holding(l2[13])
+        self.assertEqual(h1["qty"], h2["qty"])
+        self.assertAlmostEqual(self.db.net_worth()["net"], self.db2.net_worth()["net"])
+
+
 class TestExport(Base):
     def test_xlsx_and_html(self):
         path = os.path.join(self.dir, "t.xlsx")

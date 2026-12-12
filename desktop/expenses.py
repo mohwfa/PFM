@@ -3242,6 +3242,9 @@ class ExpensesApp(tk.Tk):
         if not self.sel_asset:
             return
         name = self.asset_rows[self.sel_asset][1]
+        if self.db.asset_loan_usage(self.sel_asset):
+            return messagebox.showerror(APP_TITLE, f"«{name}» مرتبط بديون في صفحة الديون والقروض.\n"
+                                                   "عدّل تلك الديون أو احذفها أولاً.")
         if messagebox.askyesno(APP_TITLE, f"حذف «{name}» وكل عملياته؟\n"
                                           "ستتغير أرصدة الحسابات المرتبطة بعمليات الشراء والبيع تبعاً لذلك."):
             self.db.delete_asset(self.sel_asset)
@@ -3277,6 +3280,8 @@ class ExpensesApp(tk.Tk):
     def delete_asset_op(self):
         sel = self.tree_aops.selection()
         key = self.aop_keys.get(sel[0]) if sel else None
+        if key and key[0] in "LP":
+            return messagebox.showinfo(APP_TITLE, "هذه الحركة مرتبطة بدين؛ عدّلها أو احذفها من صفحة الديون والقروض.")
         if not key or not messagebox.askyesno(APP_TITLE, "حذف العملية المحددة؟"):
             return
         (self.db.delete_asset_tx if key[0] == "x" else self.db.delete_asset_price)(int(key[1:]))
@@ -3360,6 +3365,8 @@ class ExpensesApp(tk.Tk):
         self.v_lperson, self.v_lamount, self.v_lnote = tk.StringVar(), tk.StringVar(), tk.StringVar()
         self.v_ldate, self.v_ldue, self.v_lacc = tk.StringVar(value=date.today().isoformat()), tk.StringVar(), \
             tk.StringVar()
+        self.v_lcur, self.v_lrate = tk.StringVar(value=LOCAL_CURRENCY), tk.StringVar()
+        self.lsrc_map, self.psrc_map = {}, {}
         f = ttk.Frame(right, style="Inner.TFrame")
         f.pack(side="bottom", fill="x", pady=(px(10), 0))
         r1 = self.row(f)
@@ -3374,11 +3381,27 @@ class ExpensesApp(tk.Tk):
         ttk.Entry(r2, textvariable=self.v_lamount, width=10, justify="right").pack(side="right")
         lbl(r2, "التاريخ")
         date_field(r2, self.v_ldate).pack(side="right")
+        rc = self.row(f, pady=(px(8), 0))
+        lbl(rc, "العملة", first=True)
+        self.cb_lcur = ttk.Combobox(rc, textvariable=self.v_lcur, state="readonly", width=13, justify="right",
+                                    values=[LOCAL_CURRENCY] + FOREIGN_CURRENCIES)
+        self.cb_lcur.pack(side="right")
+        self.cb_lcur.bind("<<ComboboxSelected>>", lambda e: self.on_loan_currency(True))
+        lbl(rc, "سعر الصرف")
+        self.e_lrate = ttk.Entry(rc, textvariable=self.v_lrate, width=8, justify="right")
+        self.e_lrate.pack(side="right")
+        self.lbl_lequiv = ttk.Label(rc, style="Muted.TLabel")
+        self.lbl_lequiv.pack(side="right", padx=(px(6), 0))
+        for v in (self.v_lamount, self.v_lrate):
+            v.trace_add("write", lambda *a: self.show_loan_equiv())
         r3 = self.row(f, pady=(px(8), 0))
         lbl(r3, "الاستحقاق (اختياري)", first=True)
         date_field(r3, self.v_ldue).pack(side="right")
-        lbl(r3, "الحساب")
-        self.acc_combo(r3, self.v_lacc, 11).pack(side="right")
+        rs = self.row(f, pady=(px(8), 0))
+        lbl(rs, "من / إلى (حساب أو مدخرات)", first=True)
+        self.cb_lsrc = ttk.Combobox(rs, textvariable=self.v_lacc, state="readonly", width=26, justify="right")
+        self.cb_lsrc.pack(side="right")
+        self.cb_lsrc.bind("<<ComboboxSelected>>", lambda e: self.on_loan_source())
         r4 = self.row(f, pady=(px(8), 0))
         lbl(r4, "ملاحظة", first=True)
         ttk.Entry(r4, textvariable=self.v_lnote, justify="right").pack(side="right", fill="x", expand=True)
@@ -3387,7 +3410,7 @@ class ExpensesApp(tk.Tk):
         ttk.Button(r5, text="حفظ التعديل", command=self.save_loan).pack(side="left", padx=px(6))
         ttk.Button(r5, text="إضافة", style="Accent.TButton", command=self.add_loan).pack(side="right")
         fr, self.tree_loan = make_tree(right, ("النوع", "الشخص / الجهة", "المبلغ", "المتبقي", "الاستحقاق", "الحالة"),
-                                       (65, 100, 85, 85, 85, 80), height=4)
+                                       (60, 90, 110, 110, 80, 70), height=4)
         fr.pack(fill="both", expand=True)
         self.tree_loan.bind("<<TreeviewSelect>>", self.on_loan_select)
 
@@ -3405,7 +3428,7 @@ class ExpensesApp(tk.Tk):
         self.sl_paid = stat_card(stats, "المسدَّد")
         self.sl_left = stat_card(stats, "المتبقي")
         self.v_pdate, self.v_pamount = tk.StringVar(value=date.today().isoformat()), tk.StringVar()
-        self.v_pacc, self.v_pnote2 = tk.StringVar(), tk.StringVar()
+        self.v_pacc, self.v_pnote2, self.v_prate = tk.StringVar(), tk.StringVar(), tk.StringVar()
         p1 = self.row(left)
         lbl(p1, "التاريخ", first=True)
         date_field(p1, self.v_pdate).pack(side="right")
@@ -3413,18 +3436,78 @@ class ExpensesApp(tk.Tk):
         ttk.Entry(p1, textvariable=self.v_pamount, width=10, justify="right").pack(side="right")
         ttk.Button(p1, text="كامل المتبقي", style="Small.TButton", command=self.fill_loan_rest).pack(side="right", padx=(px(4), 0))
         p2 = self.row(left, pady=(px(8), 0))
-        self.btn_lpay = ttk.Button(p2, text="تسجيل دفعة", style="Accent.TButton", command=self.add_loan_payment)
+        lbl(p2, "من / إلى", first=True)
+        self.cb_psrc = ttk.Combobox(p2, textvariable=self.v_pacc, state="readonly", width=22, justify="right")
+        self.cb_psrc.pack(side="right")
+        self.cb_psrc.bind("<<ComboboxSelected>>", lambda e: self.on_pay_source())
+        lbl(p2, "سعر الصرف")
+        self.e_prate = ttk.Entry(p2, textvariable=self.v_prate, width=8, justify="right")
+        self.e_prate.pack(side="right")
+        p3 = self.row(left, pady=(px(8), 0))
+        self.btn_lpay = ttk.Button(p3, text="تسجيل دفعة", style="Accent.TButton", command=self.add_loan_payment)
         self.btn_lpay.pack(side="left")
-        lbl(p2, "الحساب", first=True)
-        self.acc_combo(p2, self.v_pacc, 11).pack(side="right")
-        lbl(p2, "ملاحظة")
-        ttk.Entry(p2, textvariable=self.v_pnote2, justify="right").pack(side="right", fill="x", expand=True,
-                                                                          padx=(px(8), 0))
+        lbl(p3, "ملاحظة", first=True)
+        ttk.Entry(p3, textvariable=self.v_pnote2, justify="right").pack(side="right", fill="x", expand=True,
+                                                                          padx=(0, px(8)))
         b = self.row(left)
         b.pack(side="bottom", fill="x", pady=(px(8), 0))
         ttk.Button(b, text="حذف الدفعة المحددة", style="Danger.TButton", command=self.delete_loan_payment).pack(side="left")
-        fr2, self.tree_lpay = make_tree(left, ("التاريخ", "المبلغ", "الحساب", "ملاحظة"), (95, 100, 110, 200), height=2)
+        fr2, self.tree_lpay = make_tree(left, ("التاريخ", "المبلغ", "من / إلى", "ملاحظة"), (95, 150, 120, 150), height=2)
         fr2.pack(fill="both", expand=True, pady=(px(8), 0))
+
+    # ---- العملة ومصدر المبلغ
+    def loan_sources(self, currency):
+        """الحسابات، ثم مدخراتك من عملة الدين إن كانت أجنبية: {الاسم الظاهر: ("acc"|"asset", id)}"""
+        m = {name: ("acc", aid) for name, aid in self.acc_map.items()}
+        if currency:
+            for aid, name in self.db.currency_assets(currency):
+                m[f"مدخراتي: {name}"] = ("asset", aid)
+        return m
+
+    def loan_currency(self):
+        c = self.v_lcur.get()
+        return "" if c == LOCAL_CURRENCY else c
+
+    def on_loan_currency(self, user=False):
+        cur = self.loan_currency()
+        self.lsrc_map = self.loan_sources(cur)
+        keep = self.v_lacc.get() if self.v_lacc.get() in self.lsrc_map else None
+        default = next(iter(self.acc_map), "")
+        set_combo(self.cb_lsrc, self.v_lacc, list(self.lsrc_map), keep or default)
+        self.e_lrate.state(["!disabled"] if cur else ["disabled"])
+        if not cur:
+            self.v_lrate.set("")
+        elif user:
+            r = self.db.currency_rate(cur)
+            self.v_lrate.set(f"{r:g}" if r else "")
+        self.show_loan_equiv()
+
+    def on_loan_source(self):
+        src = self.lsrc_map.get(self.v_lacc.get())
+        if src and src[0] == "asset" and not self.v_lrate.get().strip():
+            r = self.db.currency_rate(self.loan_currency())
+            if r:
+                self.v_lrate.set(f"{r:g}")
+
+    def show_loan_equiv(self):
+        cur = self.loan_currency()
+        txt = ""
+        if cur:
+            try:
+                txt = f"= {fmt(parse_amount(self.v_lamount.get()) * parse_amount(self.v_lrate.get()))}"
+            except ValueError:
+                txt = ""
+        self.lbl_lequiv.configure(text=txt)
+
+    def on_pay_source(self):
+        src = self.psrc_map.get(self.v_pacc.get())
+        if src and src[0] == "asset" and self.sel_loan:
+            r = self.db.currency_rate(self.loan_rows[self.sel_loan][11])
+            if r:
+                self.v_prate.set(f"{r:g}")
+
+    def src_label(self, acc_name, asset_name):
+        return f"مدخراتي: {asset_name}" if asset_name else acc_name
 
     def loan_status(self, l):
         left = l[4] - l[8]
@@ -3436,13 +3519,15 @@ class ExpensesApp(tk.Tk):
 
     def refresh_loans_page(self):
         self.cb_lperson["values"] = self.db.people()
+        self.on_loan_currency()
         loans = self.db.loans()
         self.loan_rows = {l[0]: l for l in loans}
         self.tree_loan.clear()
         # الجارية أولاً
         for l in sorted(loans, key=lambda l: l[4] - l[8] <= 0.005):
             status, tags = self.loan_status(l)
-            self.tree_loan.add((LOAN_DIRS[l[1]], l[2], fmt(l[4]), fmt(max(0, l[4] - l[8])), l[5] or "—", status),
+            self.tree_loan.add((LOAN_DIRS[l[1]], l[2], loan_amount_text(l[4], l[11]),
+                                loan_amount_text(max(0, l[4] - l[8]), l[11]), l[5] or "—", status),
                                tags=tags, iid=f"l{l[0]}")
         if self.sel_loan in self.loan_rows:
             self.tree_loan.selection_set(f"l{self.sel_loan}")
@@ -3461,10 +3546,16 @@ class ExpensesApp(tk.Tk):
         self.v_ldate.set(l[3])
         self.v_lamount.set(f"{l[4]:g}")
         self.v_ldue.set(l[5] or "")
-        if l[10]:
-            self.v_lacc.set(l[10])
+        self.v_lcur.set(l[11] or LOCAL_CURRENCY)
+        self.on_loan_currency()
+        self.v_lrate.set(f"{l[12]:g}" if l[11] else "")
+        src = self.src_label(l[10], l[14])
+        if src in self.lsrc_map:
+            self.v_lacc.set(src)
         self.v_lnote.set(l[7] or "")
         self.show_loan()
+        if src in self.psrc_map:
+            self.v_pacc.set(src)
 
     def show_loan(self):
         self.tree_lpay.clear()
@@ -3476,6 +3567,11 @@ class ExpensesApp(tk.Tk):
             self.pb_loan.configure(value=0)
             for w in (self.sl_amount, self.sl_paid, self.sl_left):
                 w.configure(text="—", foreground=C["text"])
+            self.psrc_map = self.loan_sources("")
+            set_combo(self.cb_psrc, self.v_pacc, list(self.psrc_map),
+                      self.v_pacc.get() if self.v_pacc.get() in self.psrc_map else next(iter(self.acc_map), ""))
+            self.e_prate.state(["disabled"])
+            self.v_prate.set("")
             return
         l = self.loan_rows[self.sel_loan]
         lent = l[1] == "lent"
@@ -3484,18 +3580,39 @@ class ExpensesApp(tk.Tk):
         self.lbl_ltitle.configure(text=(f"أقرضتُ {l[2]}" if lent else f"اقترضتُ من {l[2]}") + f"   ({status})",
                                   foreground=C["success"] if status.startswith("مسدَّد") else
                                   C["danger"] if status == "متأخر" else C["text"])
-        self.lbl_linfo.configure(text=f"بتاريخ {l[3]}   •   من حساب: {l[10] or '—'}   •   الاستحقاق: {l[5] or 'غير محدد'}"
-                                      + (f"\n{l[7]}" if l[7] else ""))
+        cur = l[11]
+        src = self.src_label(l[10], l[14]) or "—"
+        info = f"بتاريخ {l[3]}   •   {'من' if lent else 'إلى'}: {src}   •   الاستحقاق: {l[5] or 'غير محدد'}"
+        if cur:
+            fx = self.db.loan_fx(l)
+            info += (f"\nسعر الصرف يوم الدين {l[12]:g}  =  {self.money(l[4] * l[12])}"
+                     f"\nالسعر الحالي {fx['rate_now']:g}   •   المتبقي يعادل {self.money(left * fx['rate_now'])}")
+            diff = fx["realized"] + fx["unrealized"]
+            if abs(diff) > 0.005:
+                info += f"\nفرق سعر الصرف: {'ربح' if diff > 0 else 'خسارة'} {self.money(abs(diff))}"
+                if abs(fx["realized"]) > 0.005:
+                    info += f" (منه {self.money(fx['realized'])} محقق من الدفعات)"
+        self.lbl_linfo.configure(text=info + (f"\n{l[7]}" if l[7] else ""))
         pct = l[8] / l[4] * 100 if l[4] else 0
         self.pb_loan.configure(value=min(pct, 100))
         self.lbl_lpct.configure(text=f"{pct:.0f}% {'مُسترد' if lent else 'مُسدَّد'}")
         self.sl_paid.name_lbl.configure(text="المُسترد" if lent else "المسدَّد")
         self.btn_lpay.configure(text="تسجيل استرداد" if lent else "تسجيل سداد")
-        self.sl_amount.configure(text=fmt(l[4]))
-        self.sl_paid.configure(text=fmt(l[8]))
-        self.sl_left.configure(text=fmt(left), foreground=C["success"] if left <= 0.005 else C["text"])
-        for pid, d, amt, acc, note in self.db.loan_payments(l[0]):
-            iid = self.tree_lpay.add((d, fmt(amt), acc or "—", note or ""))
+        self.sl_amount.configure(text=loan_amount_text(l[4], cur))
+        self.sl_paid.configure(text=loan_amount_text(l[8], cur))
+        self.sl_left.configure(text=loan_amount_text(left, cur),
+                               foreground=C["success"] if left <= 0.005 else C["text"])
+        # الدفعات: من الحسابات أو من/إلى مدخرات العملة نفسها
+        self.psrc_map = self.loan_sources(cur)
+        default = self.src_label(l[10], l[14])   # افتراضياً: حيث خرج الدين أو دخل
+        if default not in self.psrc_map:
+            default = next(iter(self.acc_map), "")
+        set_combo(self.cb_psrc, self.v_pacc, list(self.psrc_map), default)
+        self.e_prate.state(["!disabled"] if cur else ["disabled"])
+        self.v_prate.set(f"{fx['rate_now']:g}" if cur else "")
+        for pid, d, amt, acc, note, rate in self.db.loan_payments(l[0]):
+            iid = self.tree_lpay.add((d, loan_amount_text(amt, cur) + (f" × {rate:g}" if cur else ""),
+                                      acc or "—", note or ""))
             self.lpay_keys[iid] = pid
 
     def loan_form(self):
@@ -3514,22 +3631,42 @@ class ExpensesApp(tk.Tk):
         if not d or (due_s and not due):
             messagebox.showerror(APP_TITLE, "صيغة التاريخ غير صحيحة.")
             return None
-        return (LOAN_DIR_VALUES[self.v_ldir.get()], person, d.isoformat(), amount,
-                due.isoformat() if due else None, self.acc_map.get(self.v_lacc.get()), self.v_lnote.get().strip())
+        cur, rate = self.loan_currency(), 1.0
+        if cur:
+            try:
+                rate = parse_amount(self.v_lrate.get())
+            except ValueError:
+                messagebox.showerror(APP_TITLE, f"أدخل سعر صرف {cur} بعملتك المحلية (مثلاً 3.75).")
+                return None
+        kind, sid = self.lsrc_map.get(self.v_lacc.get(), ("acc", None))
+        direction = LOAN_DIR_VALUES[self.v_ldir.get()]
+        if kind == "asset" and direction == "lent":
+            have = self.db.holding(sid)["qty"]
+            old = self.loan_rows.get(self.sel_loan) if getattr(self, "editing_loan", False) else None
+            if old and old[13] == sid and old[1] == "lent":
+                have += old[4]   # عند التعديل: المبلغ القديم عاد إلى المدخرات
+            if amount > have + 1e-9:
+                messagebox.showerror(APP_TITLE, f"المبلغ أكبر مما في مدخراتك ({have:g} {cur}).")
+                return None
+        return (direction, person, d.isoformat(), amount, due.isoformat() if due else None,
+                sid if kind == "acc" else None, self.v_lnote.get().strip(),
+                dict(currency=cur, rate=rate, asset=sid if kind == "asset" else None))
 
     def add_loan(self):
+        self.editing_loan = False
         f = self.loan_form()
         if f:
-            self.sel_loan = self.db.add_loan(*f)
+            self.sel_loan = self.db.add_loan(*f[:-1], **f[-1])
             self.refresh_wealth()
             self.toast("تم تسجيل الدين")
 
     def save_loan(self):
         if not self.sel_loan:
             return
+        self.editing_loan = True
         f = self.loan_form()
         if f:
-            self.db.update_loan(self.sel_loan, *f)
+            self.db.update_loan(self.sel_loan, *f[:-1], **f[-1])
             self.refresh_wealth()
 
     def delete_loan(self):
@@ -3552,12 +3689,21 @@ class ExpensesApp(tk.Tk):
         except ValueError:
             return messagebox.showerror(APP_TITLE, "أدخل مبلغاً صحيحاً أكبر من صفر.")
         if amount > l[4] - l[8] + 0.005:
-            return messagebox.showerror(APP_TITLE, f"المبلغ أكبر من المتبقي ({fmt(l[4] - l[8])}).")
+            return messagebox.showerror(APP_TITLE, f"المبلغ أكبر من المتبقي ({loan_amount_text(l[4] - l[8], l[11])}).")
         d = parse_date(self.v_pdate.get())
         if not d:
             return messagebox.showerror(APP_TITLE, "صيغة التاريخ غير صحيحة.")
-        self.db.add_loan_payment(l[0], d.isoformat(), amount, self.acc_map.get(self.v_pacc.get()),
-                                 self.v_pnote2.get().strip())
+        rate = 1.0
+        if l[11]:
+            try:
+                rate = parse_amount(self.v_prate.get())
+            except ValueError:
+                return messagebox.showerror(APP_TITLE, f"أدخل سعر صرف {l[11]} يوم الدفعة.")
+        kind, sid = self.psrc_map.get(self.v_pacc.get(), ("acc", None))
+        if kind == "asset" and l[1] == "borrowed" and amount > self.db.holding(sid)["qty"] + 1e-9:
+            return messagebox.showerror(APP_TITLE, f"المبلغ أكبر مما في مدخراتك ({self.db.holding(sid)['qty']:g} {l[11]}).")
+        self.db.add_loan_payment(l[0], d.isoformat(), amount, sid if kind == "acc" else None,
+                                 self.v_pnote2.get().strip(), rate=rate, asset=sid if kind == "asset" else None)
         self.v_pamount.set("")
         self.v_pnote2.set("")
         self.refresh_wealth()
@@ -3581,8 +3727,8 @@ class ExpensesApp(tk.Tk):
             assets.append((name, kind, f"{h['qty']:g} {unit}", h["cost"], h["value"], h["unrealized"], h["realized"]))
         loans = []
         for l in self.db.loans():
-            loans.append((LOAN_DIRS[l[1]], l[2], l[3], l[4], float(l[8]), max(0.0, l[4] - l[8]), l[5] or "",
-                          self.loan_status(l)[0]))
+            loans.append((LOAN_DIRS[l[1]], l[2], l[3], l[11] or "محلية", l[4], float(l[8]), max(0.0, l[4] - l[8]),
+                          max(0.0, l[4] - l[8]) * self.db.loan_rate_now(l), l[5] or "", self.loan_status(l)[0]))
         return dict(
             name="wealth", title="تقرير الثروة والحسابات", subtitle=f"بتاريخ {date.today().isoformat()}",
             cards=[("صافي الثروة", self.money(nw["net"])), ("أرصدة الحسابات", self.money(nw["cash"])),
@@ -3594,8 +3740,8 @@ class ExpensesApp(tk.Tk):
                          rows=accs),
                     dict(title="الادخار والاستثمار", header=["الأصل", "النوع", "الكمية", "التكلفة", "القيمة الحالية",
                                                             "ربح غير محقق", "ربح محقق"], rows=assets),
-                    dict(title="الديون والقروض", header=["النوع", "الشخص", "التاريخ", "المبلغ", "المسدد",
-                                                        "المتبقي", "الاستحقاق", "الحالة"], rows=loans)])
+                    dict(title="الديون والقروض", header=["النوع", "الشخص", "التاريخ", "العملة", "المبلغ", "المسدد",
+                                                        "المتبقي", "المتبقي بالمحلية", "الاستحقاق", "الحالة"], rows=loans)])
 
     # ------------------------------------------------------------ تبويب الإعدادات
     def build_settings_tab(self, t):

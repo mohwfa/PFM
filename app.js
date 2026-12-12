@@ -75,9 +75,11 @@ CREATE TABLE IF NOT EXISTS asset_tx (id INTEGER PRIMARY KEY AUTOINCREMENT, asset
 CREATE TABLE IF NOT EXISTS asset_prices (id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id INTEGER NOT NULL,
   date TEXT NOT NULL, price REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS loans (id INTEGER PRIMARY KEY AUTOINCREMENT, direction TEXT NOT NULL, person TEXT NOT NULL,
-  date TEXT NOT NULL, amount REAL NOT NULL, due_date TEXT, account_id INTEGER, note TEXT DEFAULT '');
+  date TEXT NOT NULL, amount REAL NOT NULL, due_date TEXT, account_id INTEGER, note TEXT DEFAULT '',
+  currency TEXT NOT NULL DEFAULT '', rate REAL NOT NULL DEFAULT 1, asset_id INTEGER);
 CREATE TABLE IF NOT EXISTS loan_payments (id INTEGER PRIMARY KEY AUTOINCREMENT, loan_id INTEGER NOT NULL,
-  date TEXT NOT NULL, amount REAL NOT NULL, account_id INTEGER, note TEXT DEFAULT '');
+  date TEXT NOT NULL, amount REAL NOT NULL, account_id INTEGER, note TEXT DEFAULT '',
+  rate REAL NOT NULL DEFAULT 1, asset_id INTEGER);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS idx_exp_date ON expenses(date);
 CREATE INDEX IF NOT EXISTS idx_inc_date ON income(date);`;
@@ -90,6 +92,9 @@ const LATER_COLUMNS = [
   ["expenses", "project_id", "INTEGER"], ["expenses", "account_id", "INTEGER"], ["income", "account_id", "INTEGER"],
   ["recurring", "total_count", "INTEGER"], ["recurring", "done_count", "INTEGER NOT NULL DEFAULT 0"],
   ["recurring", "account_id", "INTEGER"], ["projects", "completed_date", "TEXT"],
+  // الديون بعملة أجنبية: العملة وسعر الصرف، ومدخرات العملة إن خرج المبلغ منها أو دخل إليها
+  ["loans", "currency", "TEXT NOT NULL DEFAULT ''"], ["loans", "rate", "REAL NOT NULL DEFAULT 1"], ["loans", "asset_id", "INTEGER"],
+  ["loan_payments", "rate", "REAL NOT NULL DEFAULT 1"], ["loan_payments", "asset_id", "INTEGER"],
 ];
 
 /* ---------- المزامنة (الدمج الذكي) — مطابقة لبرنامج الكمبيوتر */
@@ -109,7 +114,7 @@ const SYNC_FKS = {
   income: { account_id: "accounts", recurring_id: "recurring" },
   transfers: { from_id: "accounts", to_id: "accounts" },
   asset_tx: { asset_id: "assets", account_id: "accounts" }, asset_prices: { asset_id: "assets" },
-  loans: { account_id: "accounts" }, loan_payments: { loan_id: "loans", account_id: "accounts" },
+  loans: { account_id: "accounts", asset_id: "assets" }, loan_payments: { loan_id: "loans", account_id: "accounts", asset_id: "assets" },
 };
 const SYNC_REQUIRED = new Set(["subcategories.category_id", "expenses.category_id", "transfers.from_id", "transfers.to_id",
   "asset_tx.asset_id", "asset_prices.asset_id", "loan_payments.loan_id"]);
@@ -431,22 +436,46 @@ function balances() {
     b -= s("SELECT SUM(amount) FROM transfers WHERE from_id=? AND date>=?", P);
     b -= s("SELECT SUM(amount) FROM asset_tx WHERE account_id=? AND type='buy' AND date>=?", P);
     b += s("SELECT SUM(amount) FROM asset_tx WHERE account_id=? AND type='sell' AND date>=?", P);
-    b -= s("SELECT SUM(amount) FROM loans WHERE account_id=? AND direction='lent' AND date>=?", P);
-    b += s("SELECT SUM(amount) FROM loans WHERE account_id=? AND direction='borrowed' AND date>=?", P);
-    b += s("SELECT SUM(p.amount) FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.account_id=? AND l.direction='lent' AND p.date>=?", P);
-    b -= s("SELECT SUM(p.amount) FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.account_id=? AND l.direction='borrowed' AND p.date>=?", P);
+    // الديون: المبلغ بعملة الدين × سعر الصرف (1 للعملة المحلية)
+    b -= s("SELECT SUM(amount * rate) FROM loans WHERE account_id=? AND direction='lent' AND date>=?", P);
+    b += s("SELECT SUM(amount * rate) FROM loans WHERE account_id=? AND direction='borrowed' AND date>=?", P);
+    b += s("SELECT SUM(p.amount * p.rate) FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.account_id=? AND l.direction='lent' AND p.date>=?", P);
+    b -= s("SELECT SUM(p.amount * p.rate) FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.account_id=? AND l.direction='borrowed' AND p.date>=?", P);
     return { ...a, balance: b };
   });
 }
+// حركات مدخرات العملة بسبب الديون (مطابقة لبرنامج الكمبيوتر): [التاريخ، الكمية ±، السعر]
+function assetLoanFlows(aid) {
+  const out = [];
+  for (const [d, amt, rate, dir] of q("SELECT date, amount, rate, direction FROM loans WHERE asset_id=?", [aid]))
+    out.push([d, dir === "lent" ? -amt : amt, rate]);
+  for (const [d, amt, rate, dir] of q("SELECT p.date, p.amount, p.rate, l.direction FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.asset_id=?", [aid]))
+    out.push([d, dir === "lent" ? amt : -amt, rate]);
+  return out;
+}
 function holdingValue(aid) {
   let qty = 0, cost = 0;
-  for (const [type, qq, amt] of q("SELECT type, qty, amount FROM asset_tx WHERE asset_id=? ORDER BY date, id", [aid])) {
-    if (type === "buy") { qty += qq; cost += amt; }
+  // في اليوم نفسه: ما دخل من الديون أولاً، ثم الشراء والبيع بترتيبها، ثم ما خرج إلى الديون
+  const flows = q("SELECT date, id, type, qty, amount FROM asset_tx WHERE asset_id=?", [aid])
+    .map(([d, id, type, qq, amt]) => [d, 1, id, type, qq, amt]);
+  assetLoanFlows(aid).forEach(([d, qq, rate], n) =>
+    flows.push([d, qq > 0 ? 0 : 2, n, qq > 0 ? "in" : "out", Math.abs(qq), Math.abs(qq) * rate]));
+  flows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1] || a[2] - b[2]));
+  for (const [, , , type, qq, amt] of flows) {
+    if (type === "buy" || type === "in") { qty += qq; cost += amt; }
     else { const avg = qty > 1e-12 ? cost / qty : 0; cost -= avg * qq; qty -= qq; }
   }
   if (Math.abs(qty) < 1e-9) { qty = 0; cost = 0; }
   const price = val("SELECT price FROM asset_prices WHERE asset_id=? ORDER BY date DESC, id DESC LIMIT 1", [aid]);
   return { value: price != null ? qty * price : cost, cost };
+}
+// سعر الصرف الحالي للدين: من مدخرات العملة إن وُجد سعرها، وإلا آخر سعر استُخدم في دفعاته، وإلا سعر يوم الدين
+function loanRateNow(id, cur, rate) {
+  if (!cur) return 1;
+  const r = val("SELECT p.price FROM asset_prices p JOIN assets a ON a.id=p.asset_id WHERE a.kind='عملات أجنبية' AND a.unit=? ORDER BY p.date DESC, p.id DESC LIMIT 1", [cur]);
+  if (r) return r;
+  const last = val("SELECT rate FROM loan_payments WHERE loan_id=? ORDER BY date DESC, id DESC LIMIT 1", [id]);
+  return last != null ? last : rate;
 }
 function netWorth() {
   const accs = balances();
@@ -454,8 +483,8 @@ function netWorth() {
   let invest = 0, investCost = 0;
   for (const [id] of q("SELECT id FROM assets")) { const h = holdingValue(id); invest += h.value; investCost += h.cost; }
   let recv = 0, pay = 0;
-  for (const [dir, amt, paid] of q("SELECT direction, amount, COALESCE((SELECT SUM(amount) FROM loan_payments p WHERE p.loan_id=l.id),0) FROM loans l")) {
-    const left = Math.max(0, amt - paid);
+  for (const [id, dir, amt, paid, cur, rate] of q("SELECT id, direction, amount, COALESCE((SELECT SUM(amount) FROM loan_payments p WHERE p.loan_id=l.id),0), COALESCE(currency,''), rate FROM loans l")) {
+    const left = Math.max(0, amt - paid) * loanRateNow(id, cur, rate);   // بعملتك المحلية بسعر الصرف الحالي
     if (dir === "lent") recv += left; else pay += left;
   }
   return { accs, cash, invest, investCost, recv, pay, net: cash + invest + recv - pay };

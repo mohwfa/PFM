@@ -69,6 +69,13 @@ def asset_display_name(kind, unit):
 ASSET_OPS = {"شراء": "buy", "بيع": "sell", "تحديث السعر": "price"}
 LOAN_DIRS = {"lent": "أقرضتُ", "borrowed": "اقترضتُ"}
 LOAN_DIR_VALUES = {"أقرضتُ (مبلغ لي عند غيري)": "lent", "اقترضتُ (مبلغ عليّ لغيري)": "borrowed"}
+LOCAL_CURRENCY = "العملة المحلية"
+FOREIGN_CURRENCIES = ASSET_KIND_INFO["عملات أجنبية"][0]
+
+
+def loan_amount_text(amount, currency):
+    """مبلغ الدين مع عملته إن كانت أجنبية: «500.00 دولار»."""
+    return f"{fmt(amount)} {currency}" if currency else fmt(amount)
 
 # (التصنيف، ضروري افتراضياً، الأصناف)
 DEFAULT_CATEGORIES = [
@@ -622,8 +629,8 @@ SYNC_FKS = {  # العمود: الجدول الأب
     "transfers": {"from_id": "accounts", "to_id": "accounts"},
     "asset_tx": {"asset_id": "assets", "account_id": "accounts"},
     "asset_prices": {"asset_id": "assets"},
-    "loans": {"account_id": "accounts"},
-    "loan_payments": {"loan_id": "loans", "account_id": "accounts"},
+    "loans": {"account_id": "accounts", "asset_id": "assets"},
+    "loan_payments": {"loan_id": "loans", "account_id": "accounts", "asset_id": "assets"},
 }
 SYNC_REQUIRED = {("subcategories", "category_id"), ("expenses", "category_id"), ("transfers", "from_id"),
                  ("transfers", "to_id"), ("asset_tx", "asset_id"), ("asset_prices", "asset_id"),
@@ -744,7 +751,10 @@ CREATE TABLE IF NOT EXISTS loans (
     amount     REAL NOT NULL,
     due_date   TEXT,
     account_id INTEGER,
-    note       TEXT DEFAULT ''
+    note       TEXT DEFAULT '',
+    currency   TEXT NOT NULL DEFAULT '',
+    rate       REAL NOT NULL DEFAULT 1,
+    asset_id   INTEGER
 );
 CREATE TABLE IF NOT EXISTS loan_payments (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -752,7 +762,9 @@ CREATE TABLE IF NOT EXISTS loan_payments (
     date       TEXT NOT NULL,
     amount     REAL NOT NULL,
     account_id INTEGER,
-    note       TEXT DEFAULT ''
+    note       TEXT DEFAULT '',
+    rate       REAL NOT NULL DEFAULT 1,
+    asset_id   INTEGER
 );
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
@@ -823,6 +835,19 @@ class Database:
         for t in ("expenses", "income", "recurring"):
             if "account_id" not in cols(t):
                 c.execute(f"ALTER TABLE {t} ADD COLUMN account_id INTEGER")
+        # الديون بعملة أجنبية: المبلغ بعملة الدين، وسعر الصرف، ومدخرات العملة إن خرج منها المبلغ
+        lc = cols("loans")
+        if "currency" not in lc:
+            c.execute("ALTER TABLE loans ADD COLUMN currency TEXT NOT NULL DEFAULT ''")
+        if "rate" not in lc:
+            c.execute("ALTER TABLE loans ADD COLUMN rate REAL NOT NULL DEFAULT 1")
+        if "asset_id" not in lc:
+            c.execute("ALTER TABLE loans ADD COLUMN asset_id INTEGER")
+        pc = cols("loan_payments")
+        if "rate" not in pc:
+            c.execute("ALTER TABLE loan_payments ADD COLUMN rate REAL NOT NULL DEFAULT 1")
+        if "asset_id" not in pc:
+            c.execute("ALTER TABLE loan_payments ADD COLUMN asset_id INTEGER")
         c.executescript("""
             CREATE INDEX IF NOT EXISTS idx_exp_date ON expenses(date);
             CREATE INDEX IF NOT EXISTS idx_inc_date ON income(date);""")
@@ -1487,17 +1512,21 @@ class Database:
             buy = typ == "buy"
             out.append((d, "استثمار", f"{'شراء' if buy else 'بيع'} {name} ({qty:g} {unit})",
                         -amt if buy else amt, f"x{i}"))
-        for i, d, amt, direction, person in q(
-                "SELECT id, date, amount, direction, person FROM loans WHERE account_id=? AND date>=?", aid, od):
+        def fx(amt, cur, rate):
+            return f" ({fmt(amt)} {cur} × {rate:g})" if cur else ""
+
+        for i, d, amt, direction, person, cur, rate in q(
+                "SELECT id, date, amount, direction, person, currency, rate FROM loans "
+                "WHERE account_id=? AND date>=?", aid, od):
             lent = direction == "lent"
-            out.append((d, "دين", f"إقراض لـ {person}" if lent else f"اقتراض من {person}",
-                        -amt if lent else amt, f"l{i}"))
-        for i, d, amt, direction, person in q(
-                "SELECT p.id, p.date, p.amount, l.direction, l.person FROM loan_payments p "
+            out.append((d, "دين", (f"إقراض لـ {person}" if lent else f"اقتراض من {person}") + fx(amt, cur, rate),
+                        -amt * rate if lent else amt * rate, f"l{i}"))
+        for i, d, amt, direction, person, cur, rate in q(
+                "SELECT p.id, p.date, p.amount, l.direction, l.person, l.currency, p.rate FROM loan_payments p "
                 "JOIN loans l ON l.id=p.loan_id WHERE p.account_id=? AND p.date>=?", aid, od):
             lent = direction == "lent"
-            out.append((d, "دين", f"استرداد من {person}" if lent else f"سداد لـ {person}",
-                        amt if lent else -amt, f"p{i}"))
+            out.append((d, "دين", (f"استرداد من {person}" if lent else f"سداد لـ {person}") + fx(amt, cur, rate),
+                        amt * rate if lent else -amt * rate, f"p{i}"))
         return sorted(out, key=lambda m: (m[0], m[4]))
 
     def balances(self):
@@ -1543,12 +1572,35 @@ class Database:
         self.conn.execute("DELETE FROM asset_prices WHERE id=?", (pid,))
         self.conn.commit()
 
+    def asset_loan_flows(self, aid):
+        """حركات مدخرات العملة بسبب الديون: [(التاريخ، المفتاح، الكمية ±، السعر، البيان)].
+        الإقراض منها أو سداد دين منها ينقصها، والاسترداد إليها أو الاقتراض إليها يزيدها."""
+        out = []
+        for i, d, amt, rate, direction, person in self.conn.execute(
+                "SELECT id, date, amount, rate, direction, person FROM loans WHERE asset_id=?", (aid,)):
+            lent = direction == "lent"
+            out.append((d, f"L{i}", -amt if lent else amt, rate,
+                        f"إقراض لـ {person}" if lent else f"اقتراض من {person}"))
+        for i, d, amt, rate, direction, person in self.conn.execute(
+                "SELECT p.id, p.date, p.amount, p.rate, l.direction, l.person FROM loan_payments p "
+                "JOIN loans l ON l.id=p.loan_id WHERE p.asset_id=?", (aid,)):
+            lent = direction == "lent"
+            out.append((d, f"P{i}", amt if lent else -amt, rate,
+                        f"استرداد من {person}" if lent else f"سداد لـ {person}"))
+        return out
+
+    def asset_loan_usage(self, aid):
+        return (self.conn.execute("SELECT COUNT(*) FROM loans WHERE asset_id=?", (aid,)).fetchone()[0]
+                + self.conn.execute("SELECT COUNT(*) FROM loan_payments WHERE asset_id=?", (aid,)).fetchone()[0])
+
     def asset_ops(self, aid):
         """عمليات الأصل وتحديثات سعره: [(مفتاح، التاريخ، العملية، الكمية، المبلغ، سعر الوحدة، الحساب، ملاحظة)]"""
         ops = [(f"x{i}", d, "شراء" if t == "buy" else "بيع", q, amt, amt / q, acc or "", note or "")
                for i, d, t, q, amt, acc, note in self.conn.execute(
                    "SELECT x.id, x.date, x.type, x.qty, x.amount, a.name, x.note FROM asset_tx x "
                    "LEFT JOIN accounts a ON a.id=x.account_id WHERE x.asset_id=?", (aid,))]
+        for d, key, q, rate, desc in self.asset_loan_flows(aid):
+            ops.append((key, d, desc, abs(q), abs(q) * rate, rate, "", "من صفحة الديون"))
         tx_prices = {(o[1], round(o[5], 6)) for o in ops}
         for i, d, price in self.conn.execute("SELECT id, date, price FROM asset_prices WHERE asset_id=?", (aid,)):
             if (d, round(price, 6)) not in tx_prices:  # الأسعار الناتجة عن عمليات الشراء/البيع لا تتكرر
@@ -1558,15 +1610,21 @@ class Database:
     def holding(self, aid):
         """حساب الكمية والتكلفة (بمتوسط التكلفة) والربح المحقق وغير المحقق."""
         qty = cost = realized = 0.0
-        for typ, q, amt in self.conn.execute(
-                "SELECT type, qty, amount FROM asset_tx WHERE asset_id=? ORDER BY date, id", (aid,)):
-            if typ == "buy":
+        flows = [(d, 1, i, typ, q, amt) for i, d, typ, q, amt in self.conn.execute(
+            "SELECT id, date, type, qty, amount FROM asset_tx WHERE asset_id=?", (aid,))]
+        # الديون: ما خرج إلى دين يخرج بمتوسط التكلفة، وما عاد يدخل بسعر يوم عودته
+        # في اليوم نفسه: ما دخل من الديون أولاً، ثم الشراء والبيع بترتيبها، ثم ما خرج إلى الديون
+        flows += [(d, 0 if q > 0 else 2, n, "in" if q > 0 else "out", abs(q), abs(q) * rate)
+                  for n, (d, _, q, rate, _) in enumerate(self.asset_loan_flows(aid))]
+        for _, _, _, typ, q, amt in sorted(flows):
+            if typ in ("buy", "in"):
                 qty += q
                 cost += amt
             else:
                 avg = cost / qty if qty > 1e-12 else 0
                 cost -= avg * q
-                realized += amt - avg * q
+                if typ == "sell":
+                    realized += amt - avg * q
                 qty -= q
         if abs(qty) < 1e-9:
             qty, cost = 0.0, 0.0
@@ -1579,24 +1637,66 @@ class Database:
 
     # ------------------------------------------------ الديون والقروض
     def loans(self):
-        """0 id، 1 الاتجاه، 2 الشخص، 3 التاريخ، 4 المبلغ، 5 الاستحقاق، 6 account_id، 7 ملاحظة، 8 المسدد،
-        9 آخر دفعة، 10 اسم الحساب"""
+        """0 id، 1 الاتجاه، 2 الشخص، 3 التاريخ، 4 المبلغ (بعملة الدين)، 5 الاستحقاق، 6 account_id، 7 ملاحظة،
+        8 المسدد، 9 آخر دفعة، 10 اسم الحساب، 11 العملة ('' = المحلية)، 12 سعر الصرف، 13 asset_id، 14 اسم الأصل"""
         return self.conn.execute(
             "SELECT l.id, l.direction, l.person, l.date, l.amount, l.due_date, l.account_id, l.note, "
             "COALESCE((SELECT SUM(amount) FROM loan_payments p WHERE p.loan_id=l.id),0), "
-            "(SELECT MAX(date) FROM loan_payments p WHERE p.loan_id=l.id), COALESCE(a.name,'') "
-            "FROM loans l LEFT JOIN accounts a ON a.id=l.account_id ORDER BY l.date DESC, l.id DESC").fetchall()
+            "(SELECT MAX(date) FROM loan_payments p WHERE p.loan_id=l.id), COALESCE(a.name,''), "
+            "COALESCE(l.currency,''), COALESCE(l.rate,1), l.asset_id, COALESCE(s.name,'') "
+            "FROM loans l LEFT JOIN accounts a ON a.id=l.account_id LEFT JOIN assets s ON s.id=l.asset_id "
+            "ORDER BY l.date DESC, l.id DESC").fetchall()
 
-    def add_loan(self, direction, person, d, amount, due, acc, note=""):
-        cur = self.conn.execute("INSERT INTO loans(direction, person, date, amount, due_date, account_id, note) "
-                                "VALUES (?,?,?,?,?,?,?)", (direction, person, d, amount, due, acc, note))
+    def add_loan(self, direction, person, d, amount, due, acc, note="", currency="", rate=1.0, asset=None):
+        cur = self.conn.execute(
+            "INSERT INTO loans(direction, person, date, amount, due_date, account_id, note, currency, rate, asset_id) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (direction, person, d, amount, due, None if asset else acc, note, currency or "",
+             rate if currency else 1.0, asset))
         self.conn.commit()
         return cur.lastrowid
 
-    def update_loan(self, lid, direction, person, d, amount, due, acc, note=""):
-        self.conn.execute("UPDATE loans SET direction=?, person=?, date=?, amount=?, due_date=?, account_id=?, "
-                          "note=? WHERE id=?", (direction, person, d, amount, due, acc, note, lid))
+    def update_loan(self, lid, direction, person, d, amount, due, acc, note="", currency="", rate=1.0, asset=None):
+        self.conn.execute(
+            "UPDATE loans SET direction=?, person=?, date=?, amount=?, due_date=?, account_id=?, note=?, "
+            "currency=?, rate=?, asset_id=? WHERE id=?",
+            (direction, person, d, amount, due, None if asset else acc, note, currency or "",
+             rate if currency else 1.0, asset, lid))
         self.conn.commit()
+
+    def currency_assets(self, currency):
+        """مدخراتك من عملة معيّنة (أصول نوعها «عملات أجنبية» ووحدتها هذه العملة)."""
+        return self.conn.execute("SELECT id, name FROM assets WHERE kind='عملات أجنبية' AND unit=? ORDER BY name",
+                                 (currency,)).fetchall()
+
+    def currency_rate(self, currency):
+        """آخر سعر صرف معروف للعملة من مدخراتها (تحديث السعر في الادخار والاستثمار)."""
+        r = self.conn.execute(
+            "SELECT p.price FROM asset_prices p JOIN assets a ON a.id=p.asset_id "
+            "WHERE a.kind='عملات أجنبية' AND a.unit=? ORDER BY p.date DESC, p.id DESC LIMIT 1", (currency,)).fetchone()
+        return r[0] if r else None
+
+    def loan_rate_now(self, l):
+        """سعر الصرف الحالي للدين: من مدخرات العملة إن وُجد، وإلا آخر سعر استُخدم في الدين أو دفعاته."""
+        if not l[11]:
+            return 1.0
+        r = self.currency_rate(l[11])
+        if r:
+            return r
+        last = self.conn.execute("SELECT rate FROM loan_payments WHERE loan_id=? ORDER BY date DESC, id DESC LIMIT 1",
+                                 (l[0],)).fetchone()
+        return last[0] if last else l[12]
+
+    def loan_fx(self, l):
+        """فرق سعر الصرف بعملتك المحلية: المحقق (من الدفعات) وغير المحقق (على المتبقي). موجب = ربح لك."""
+        if not l[11]:
+            return dict(realized=0.0, unrealized=0.0, rate_now=1.0)
+        sign = 1 if l[1] == "lent" else -1
+        realized = sign * sum(amt * (rate - l[12]) for amt, rate in self.conn.execute(
+            "SELECT amount, rate FROM loan_payments WHERE loan_id=?", (l[0],)))
+        now = self.loan_rate_now(l)
+        left = max(0.0, l[4] - l[8])
+        return dict(realized=realized, unrealized=sign * left * (now - l[12]), rate_now=now)
 
     def delete_loan(self, lid):
         self.conn.execute("DELETE FROM loan_payments WHERE loan_id=?", (lid,))
@@ -1604,14 +1704,16 @@ class Database:
         self.conn.commit()
 
     def loan_payments(self, lid):
+        """0 id، 1 التاريخ، 2 المبلغ (بعملة الدين)، 3 اسم الحساب أو المدخرات، 4 ملاحظة، 5 سعر الصرف"""
         return self.conn.execute(
-            "SELECT p.id, p.date, p.amount, COALESCE(a.name,''), p.note FROM loan_payments p "
-            "LEFT JOIN accounts a ON a.id=p.account_id WHERE p.loan_id=? ORDER BY p.date DESC, p.id DESC",
-            (lid,)).fetchall()
+            "SELECT p.id, p.date, p.amount, COALESCE(a.name, s.name, ''), p.note, COALESCE(p.rate,1) "
+            "FROM loan_payments p LEFT JOIN accounts a ON a.id=p.account_id LEFT JOIN assets s ON s.id=p.asset_id "
+            "WHERE p.loan_id=? ORDER BY p.date DESC, p.id DESC", (lid,)).fetchall()
 
-    def add_loan_payment(self, lid, d, amount, acc, note=""):
-        self.conn.execute("INSERT INTO loan_payments(loan_id, date, amount, account_id, note) VALUES (?,?,?,?,?)",
-                          (lid, d, amount, acc, note))
+    def add_loan_payment(self, lid, d, amount, acc, note="", rate=1.0, asset=None):
+        self.conn.execute(
+            "INSERT INTO loan_payments(loan_id, date, amount, account_id, note, rate, asset_id) VALUES (?,?,?,?,?,?,?)",
+            (lid, d, amount, None if asset else acc, note, rate, asset))
         self.conn.commit()
 
     def delete_loan_payment(self, pid):
@@ -1628,7 +1730,7 @@ class Database:
         invest = sum(self.holding(a[0])["value"] for a in self.assets())
         recv = pay = 0.0
         for l in self.loans():
-            left = max(0.0, l[4] - l[8])
+            left = max(0.0, l[4] - l[8]) * self.loan_rate_now(l)   # بعملتك المحلية بسعر الصرف الحالي
             if l[1] == "lent":
                 recv += left
             else:
