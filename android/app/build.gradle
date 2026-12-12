@@ -1,0 +1,50 @@
+plugins {
+    id "com.android.application"
+}
+
+// رقم الإصدار من رقم تشغيل البناء في GitHub Actions (أو 1 عند البناء المحلي)
+def buildNumber = (project.findProperty("buildNumber") ?: "1") as int
+def keystoreFile = System.getenv("PFM_KEYSTORE")
+def keyPassword = System.getenv("PFM_KEY_PASSWORD")
+
+android {
+    namespace "io.github.mohwfa.pfm"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "io.github.mohwfa.pfm"
+        minSdk 24
+        targetSdk 34
+        versionCode buildNumber
+        versionName "1.0.${buildNumber}"
+    }
+
+    signingConfigs {
+        if (keystoreFile && keyPassword) {
+            release {
+                storeFile file(keystoreFile)
+                storePassword keyPassword
+                keyAlias "pfm"
+                keyPassword keyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // دون مفتاح التوقيع يُوقَّع بمفتاح التطوير (للاختبار فقط، لا يُنشر)
+            signingConfig keystoreFile && keyPassword ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "androidx.webkit:webkit:1.11.0"
+    implementation "androidx.core:core:1.13.1"
+}

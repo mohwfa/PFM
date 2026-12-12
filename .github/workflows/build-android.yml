@@ -1,0 +1,160 @@
+# يبني تطبيق أندرويد (APK) من نسخة الهاتف نفسها عند كل تحديث لها، ويختبره على محاكي أندرويد،
+# ثم ينشره في صفحة Releases باسم android-<رقم> (دون أن يصبح «أحدث إصدار»، فروابط نسخة الكمبيوتر لا تتأثر).
+# التوقيع: مفتاح التطبيق محفوظ مشفّراً في android/signing، وكلمة مروره في سرّ المستودع ANDROID_KEY_PASSWORD.
+# دون هذا السرّ يُبنى التطبيق ويُختبر فقط ولا يُنشر.
+name: بناء تطبيق أندرويد
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "index.html"
+      - "app.js"
+      - "style.css"
+      - "sql-wasm.*"
+      - "icons/**"
+      - "manifest.webmanifest"
+      - ".github/workflows/build-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-android
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: نسخ ملفات التطبيق إلى داخل حزمة أندرويد
+        run: |
+          W=android/app/src/main/assets/www
+          mkdir -p $W
+          cp index.html app.js style.css sql-wasm.js sql-wasm.wasm manifest.webmanifest $W/
+          cp -r icons $W/
+          ls -la $W
+
+      - name: فك تشفير مفتاح التوقيع
+        id: key
+        env:
+          PW: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$PW" ]; then
+            echo "::warning::سرّ ANDROID_KEY_PASSWORD غير موجود: سيُبنى التطبيق ويُختبر فقط دون نشر."
+            echo "signed=false" >> $GITHUB_OUTPUT
+          else
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in android/signing/pfm-release.jks.enc \
+              -out $RUNNER_TEMP/pfm.jks -pass env:PW
+            echo "PFM_KEYSTORE=$RUNNER_TEMP/pfm.jks" >> $GITHUB_ENV
+            echo "signed=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: البناء
+        env:
+          PFM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle -p android assembleRelease assembleDebug -PbuildNumber=${{ github.run_number }} --no-daemon --stacktrace
+
+      - name: تجهيز الملفات
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk out/PFM-Android.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk out/PFM-Android-debug.apk
+          rm -f $RUNNER_TEMP/pfm.jks
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: out/
+
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: out
+
+      - name: تفعيل تسريع المحاكي (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: تثبيت Playwright (دون متصفحات)
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: cd android/test && npm init -y >/dev/null && npm install playwright@1.48.2
+
+      - name: الاختبار على محاكي أندرويد
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            adb install -r out/PFM-Android-debug.apk
+            node android/test/smoke.js
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-screenshots
+          path: android/test/out/
+
+  release:
+    needs: [build, test]
+    if: needs.build.outputs.signed == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: out
+
+      - name: النشر في صفحة Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-${{ github.run_number }}
+          name: تطبيق أندرويد 1.0.${{ github.run_number }}
+          make_latest: false
+          files: out/PFM-Android.apk
+          body: |
+            تطبيق «المدير المالي الشخصي» لأندرويد.
+
+            **التثبيت:** نزّل الملف `PFM-Android.apk` على هاتفك وافتحه. إن طُلب منك، اسمح بالتثبيت من هذا المصدر (Chrome أو مدير الملفات).
+            **التحديث:** ثبّت النسخة الجديدة فوق القديمة، وتبقى بياناتك كما هي.
+            **نقل بياناتك من نسخة المتصفح:** صدّر نسخة احتياطية من نسخة المتصفح (الإعدادات ← تصدير)، ثم استوردها في التطبيق.
+
+      - name: حذف إصدارات أندرويد القديمة (يبقى آخر 3)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo $GITHUB_REPOSITORY --limit 100 --json tagName --jq '.[].tagName' \
+            | grep -E '^android-[0-9]+$' | sort -t- -k2 -n -r | tail -n +4 \
+            | while read t; do gh release delete "$t" --repo $GITHUB_REPOSITORY --yes --cleanup-tag && echo "حُذف: $t"; done

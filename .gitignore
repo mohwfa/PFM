@@ -4,3 +4,12 @@ build/
 dist/
 *.spec
 version.txt
+# أندرويد
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/
+android/local.properties
+android/test/node_modules/
+android/test/out/
+android/test/package*.json

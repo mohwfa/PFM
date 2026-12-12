@@ -4,11 +4,14 @@
 "use strict";
 
 const APP_NAME = "المدير المالي الشخصي";
-const VERSION = "1.7";
+const VERSION = "1.8";
 const BACKUP_DAYS = 14;   // التذكير بالنسخ الاحتياطي بعد هذه المدة
 const SNOOZE_DAYS = 3;    // «ذكّرني لاحقاً»
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 const WEEKDAYS = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+// داخل تطبيق أندرويد: جسر إلى الكود الأصلي (حفظ الملفات ومشاركتها ورقم الإصدار)
+const ANDROID = window.AndroidApp || null;
+const androidApkUrl = n => `https://github.com/mohwfa/PFM/releases/download/android-${n}/PFM-Android.apk`;
 const DEFAULT_CURRENCY = "د.ل";   // الدينار الليبي
 const AUTHOR = { name: "محمد وفاء", whatsapp: "+218918622763", url: "https://wa.me/218918622763" };
 const ACCOUNT_KINDS = { cash: "نقد", bank: "حساب مصرفي", wallet: "محفظة إلكترونية", other: "أخرى" };
@@ -514,6 +517,7 @@ function applyTheme() {
   const t = getSetting("mobile_theme", "auto");
   const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  if (ANDROID && applyTheme.last !== dark) { applyTheme.last = dark; try { ANDROID.setDark(dark); } catch (e) { } }
 }
 let toastTimer;
 function toast(msg, warn = false, ms = 3200) {
@@ -572,6 +576,10 @@ function renderHome() {
       احفظها في «الملفات» أو iCloud أو أرسلها لنفسك، حتى لا تضيع بياناتك إذا حذفت التطبيق أو غيّرت هاتفك.
       <div class="btn-row" style="margin-top:6px"><button class="btn primary" data-act="export" style="margin-top:4px">تصدير الآن</button>
       <button class="btn" data-act="snooze-backup" style="margin-top:4px">ذكّرني لاحقاً</button></div></div>` : "";
+  if (androidUpdateAvailable())
+    html += `<div class="note-box"><b>🆕 تتوفر نسخة جديدة من التطبيق</b>
+      نزّلها وثبّتها فوق النسخة الحالية، وتبقى بياناتك كما هي.
+      <div class="btn-row" style="margin-top:6px"><a class="btn primary" href="${androidApkUrl(localStorage.getItem("android_latest"))}" style="margin-top:4px;text-align:center;text-decoration:none">تنزيل التحديث</a></div></div>`;
   if (getSetting("onboarded") && !accounts().some(a => a.opening))
     html += `<div class="note-box"><b>💰 سجّل الرصيد الافتتاحي لحساباتك</b>
       المبلغ الذي كان معك عند بدء الاستخدام يُسجَّل «رصيداً افتتاحياً» من «أموالي»، لا دخلاً، حتى لا يتضخم دخلك في التقارير.
@@ -697,7 +705,7 @@ function renderWealth() {
 
 /* ---------- الإعدادات */
 function renderSettings() {
-  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  const standalone = ANDROID || matchMedia("(display-mode: standalone)").matches || navigator.standalone;
   const t = getSetting("mobile_theme", "auto");
   const counts = [val("SELECT COUNT(*) FROM expenses"), val("SELECT COUNT(*) FROM income")];
   return `${standalone ? "" : `<div class="note-box"><b>📲 ثبّت التطبيق على الشاشة الرئيسية</b>
@@ -726,7 +734,8 @@ function renderSettings() {
         <div class="btn-row"><button class="btn" data-act="lock-now">🔒 قفل الآن</button><button class="btn danger" data-act="pw-remove">إزالة كلمة المرور</button></div>`
         : `<p class="muted" style="margin-top:0">غير محمي بكلمة مرور.</p><button class="btn" data-act="pw-set">تعيين كلمة مرور</button>`}</div>
     <div class="card"><h3>معلومات</h3>
-      <p class="muted" style="margin:0">المصروفات: ${counts[0]} • الدخل: ${counts[1]}<br>البيانات محفوظة في هذا الهاتف فقط، ولا تُرسل إلى أي مكان.<br>${APP_NAME} — نسخة الهاتف ${VERSION}</p>
+      <p class="muted" style="margin:0">المصروفات: ${counts[0]} • الدخل: ${counts[1]}<br>البيانات محفوظة في هذا الهاتف فقط، ولا تُرسل إلى أي مكان.<br>${APP_NAME} — ${ANDROID ? `تطبيق أندرويد ${esc(ANDROID.versionName())}` : `نسخة الهاتف ${VERSION}`}</p>
+      ${ANDROID ? `<button class="btn" data-act="and-update" style="font-size:13px">التحقق من وجود تحديث</button>` : ""}
       <button class="btn" data-act="wizard" style="font-size:13px">إعادة تشغيل معالج البدء</button>
       <button class="btn danger" data-act="wipe">مسح بيانات الهاتف</button></div>
     <div class="card"><h3>حول البرنامج</h3>
@@ -967,8 +976,27 @@ async function saveAccount(id) {
 }
 
 /* ================================================================ النسخ الاحتياطي والنقل */
+function bytesToB64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+// يستدعيها تطبيق أندرويد بعد حفظ الملف أو مشاركته
+window.onAndroidFileDone = async ok => {
+  if (!ok) return toast("لم يُحفظ الملف", true);
+  await markBackedUp(); render(); toast("تم حفظ النسخة الاحتياطية ✓");
+};
+function exportAndroid(name) {
+  const b64 = bytesToB64(db.export());
+  sheet(`${sheetHead("تصدير نسخة احتياطية")}
+    <p class="muted">احفظ الملف في الهاتف (مثلاً مجلد التنزيلات أو Google Drive)، أو أرسله مباشرة عبر واتساب أو البريد لتنقله إلى الكمبيوتر.</p>
+    <button class="btn primary" data-act="and-save">💾 حفظ في الهاتف</button>
+    <button class="btn" data-act="and-share">📤 مشاركة (واتساب، Drive، البريد...)</button>`);
+  exportAndroid.pending = { name, b64 };
+}
 async function exportDb() {
   const name = `expenses_backup_${todayISO()}.db`;
+  if (ANDROID) return exportAndroid(name);
   const file = new File([db.export()], name, { type: "application/octet-stream" });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); await markBackedUp(); render(); toast("تم حفظ النسخة الاحتياطية ✓"); return; }
@@ -1114,6 +1142,12 @@ document.addEventListener("click", async e => {
       toast(`سنذكّرك بعد ${SNOOZE_DAYS} أيام`); break;
     }
     case "import": $("#import-file").click(); break;
+    case "and-update": checkAndroidUpdate(true); break;
+    case "and-save": case "and-share": {
+      const p = exportAndroid.pending; closeSheet();
+      if (p) ANDROID[act === "and-save" ? "saveFile" : "shareFile"](p.name, p.b64);
+      break;
+    }
     case "merge": $("#merge-file").click(); break;
     case "undo-import": await undoImport(); break;
     case "lock-now": showLock(); break;
@@ -1191,6 +1225,29 @@ async function init() {
     $("#app").innerHTML = `<div class="empty"><div class="e">⚠️</div>تعذر تشغيل التطبيق.<br><span class="muted">${esc(err.message || err)}</span></div>`;
     console.error(err);
   }
-  if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  if (ANDROID) checkAndroidUpdate();   // التطبيق يحمل ملفاته معه، فلا حاجة لعامل الخدمة
+  else if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
 }
+// زر الرجوع في أندرويد: يغلق النافذة المفتوحة، ثم يعود إلى الرئيسية، ثم يخرج
+window.androidBack = () => {
+  if (document.querySelector(".sheet-wrap")) { closeSheet(); return true; }
+  if (document.querySelector(".lock")) return false;
+  if (state.tab !== "home") { state.tab = "home"; render(); scrollTo(0, 0); return true; }
+  return false;
+};
+// التحقق من وجود نسخة أحدث من تطبيق أندرويد (مرة في اليوم على الأكثر)
+async function checkAndroidUpdate(manual = false) {
+  try {
+    const today = todayISO();
+    if (!manual && localStorage.getItem("android_update_checked") === today) return renderUpdateBanner();
+    const r = await fetch("https://api.github.com/repos/mohwfa/PFM/releases?per_page=20", { cache: "no-store" });
+    const rel = (await r.json()).map(x => /^android-(\d+)$/.exec(x.tag_name)).filter(Boolean).map(m => +m[1]);
+    localStorage.setItem("android_update_checked", today);
+    localStorage.setItem("android_latest", String(Math.max(0, ...rel)));
+    renderUpdateBanner();
+    if (manual) toast(androidUpdateAvailable() ? "تتوفر نسخة جديدة ✓" : "لديك أحدث نسخة");
+  } catch (e) { if (manual) toast("تعذر الاتصال بالإنترنت", true); }
+}
+const androidUpdateAvailable = () => ANDROID && +(localStorage.getItem("android_latest") || 0) > ANDROID.versionCode();
+function renderUpdateBanner() { if (androidUpdateAvailable() && state.tab === "home" && db) render(); }
 init();
