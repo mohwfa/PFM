@@ -4,7 +4,7 @@
 "use strict";
 
 const APP_NAME = "المدير المالي الشخصي";
-const VERSION = "1.3";
+const VERSION = "1.4";
 const BACKUP_DAYS = 14;   // التذكير بالنسخ الاحتياطي بعد هذه المدة
 const SNOOZE_DAYS = 3;    // «ذكّرني لاحقاً»
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
@@ -700,13 +700,13 @@ function renderSettings() {
 const form = {};
 function openAdd(kind = "exp", row = null) {
   const cats = categories();
-  Object.assign(form, { kind, id: row ? row.id : null, amount: "", cat: null, sub: null, nec: 1, acc: defaultAccount(),
+  Object.assign(form, { kind, id: row ? row.id : null, amount: "", cat: null, sub: null, nec: null, acc: defaultAccount(),
     date: todayISO(), note: "", exc: 0, source: "" });
   if (row) Object.assign(form, row);
   else if (cats.length) {
     const last = +getSetting("mobile_last_cat", 0);
     const c = cats.find(x => x.id === last) || cats.find(x => x.name !== "أخرى") || cats[0];
-    form.cat = c.id; form.nec = c.nec;
+    form.cat = c.id;
     form.acc = +getSetting("mobile_last_acc", 0) && accounts().some(a => a.id === +getSetting("mobile_last_acc")) ? +getSetting("mobile_last_acc") : form.acc;
   }
   drawForm();
@@ -720,8 +720,8 @@ function drawForm() {
         `<button class="chip ${c.id === form.cat ? "on" : ""}" data-act="f-cat" data-id="${c.id}">${catIcon(c.name)} ${esc(c.name)}</button>`).join("")}</div>
       ${cat && cat.subs.length ? `<div class="lbl">الصنف</div><div class="chips"><button class="chip sm ${!form.sub ? "on" : ""}" data-act="f-sub" data-id="">بدون</button>${cat.subs.map(s =>
         `<button class="chip sm ${s.id === form.sub ? "on" : ""}" data-act="f-sub" data-id="${s.id}">${esc(s.name)}</button>`).join("")}</div>` : ""}
-      <div class="lbl">النوع</div><div class="seg" style="margin:0"><button class="${form.nec ? "on" : ""}" data-act="f-nec" data-v="1">ضروري</button>
-        <button class="${!form.nec ? "on" : ""}" data-act="f-nec" data-v="0">غير ضروري</button></div>`
+      <div class="lbl">النوع</div><div class="seg" style="margin:0"><button class="${form.nec === 1 ? "on" : ""}" data-act="f-nec" data-v="1">ضروري</button>
+        <button class="${form.nec === 0 ? "on" : ""}" data-act="f-nec" data-v="0">غير ضروري</button></div>`
     : `<div class="lbl">المصدر</div><input id="f-source" list="src-list" value="${esc(form.source)}" placeholder="مثال: راتب" style="width:100%">
        <datalist id="src-list">${sources.map(s => `<option value="${esc(s)}">`).join("")}</datalist>
        ${sources.length ? `<div class="chips" style="margin-top:8px">${sources.map(s => `<button class="chip sm" data-act="f-src" data-v="${esc(s)}">${esc(s)}</button>`).join("")}</div>` : ""}`;
@@ -823,6 +823,7 @@ async function saveForm() {
   const note = form.note.trim();
   if (form.kind === "exp") {
     if (!form.cat) return toast("اختر تصنيفاً", true);
+    if (form.nec !== 0 && form.nec !== 1) return toast("حدّد: ضروري أم غير ضروري؟", true);
     if (form.id) run("UPDATE expenses SET date=?, amount=?, category_id=?, sub_id=?, necessary=?, note=?, exceptional=?, account_id=? WHERE id=?",
       [form.date, amount, form.cat, form.sub || null, form.nec, note, form.exc, form.acc, form.id]);
     else run("INSERT INTO expenses(date, amount, category_id, sub_id, necessary, note, exceptional, account_id) VALUES (?,?,?,?,?,?,?,?)",
@@ -999,7 +1000,7 @@ document.addEventListener("click", async e => {
     case "f-cat": {
       readForm();
       const c = categories().find(x => x.id === +b.dataset.id);
-      form.cat = c.id; form.sub = null; form.nec = c.nec; drawForm(); break;
+      form.cat = c.id; form.sub = null; drawForm(); break;
     }
     case "f-sub": readForm(); form.sub = b.dataset.id ? +b.dataset.id : null; drawForm(); break;
     case "f-nec": readForm(); form.nec = +b.dataset.v; drawForm(); break;

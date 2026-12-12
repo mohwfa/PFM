@@ -1278,7 +1278,7 @@ class ExpensesApp(tk.Tk):
     def build_expenses_tab(self, t):
         self.v_date = tk.StringVar(value=date.today().isoformat())
         self.v_amount, self.v_cat, self.v_sub = tk.StringVar(), tk.StringVar(), tk.StringVar(value=NONE_SUB)
-        self.v_nec, self.v_note = tk.StringVar(value="ضروري"), tk.StringVar()
+        self.v_nec, self.v_note = tk.StringVar(), tk.StringVar()   # الضرورة تُحدَّد مع كل مصروف
 
         form = ttk.LabelFrame(t, text=" إدخال مصروف ")
         form.pack(fill="x")
@@ -1297,8 +1297,9 @@ class ExpensesApp(tk.Tk):
         self.cb_sub = ttk.Combobox(r1, textvariable=self.v_sub, state="readonly", width=14, justify="right")
         self.cb_sub.pack(side="right")
         lbl(r1, "الضرورة")
-        ttk.Combobox(r1, textvariable=self.v_nec, state="readonly", width=9, justify="right",
-                     values=list(NEC_VALUES)).pack(side="right")
+        self.cb_nec = ttk.Combobox(r1, textvariable=self.v_nec, state="readonly", width=9, justify="right",
+                                   values=list(NEC_VALUES))
+        self.cb_nec.pack(side="right")
         self.cb_cat.bind("<<ComboboxSelected>>", lambda e: self.on_exp_cat_change(True))
 
         r2 = ttk.Frame(form, style="Inner.TFrame")
@@ -1380,8 +1381,6 @@ class ExpensesApp(tk.Tk):
         info = self.cat_info.get(self.v_cat.get())
         subs = sorted(self.sub_map.get(info[0], {})) if info else []
         set_combo(self.cb_sub, self.v_sub, [NONE_SUB] + subs, NONE_SUB)
-        if user and info:
-            self.v_nec.set(NEC_LABELS[info[2]])
 
     def reload_projects_combo(self):
         rows = self.db.projects()
@@ -1413,6 +1412,9 @@ class ExpensesApp(tk.Tk):
             return messagebox.showerror(APP_TITLE, "اختر تصنيفاً.")
         cid = info[0]
         sid = self.sub_map.get(cid, {}).get(self.v_sub.get())
+        if self.v_nec.get() not in NEC_VALUES:
+            messagebox.showerror(APP_TITLE, "حدّد الضرورة: ضروري أم غير ضروري؟")
+            return self.cb_nec.focus_set()
         nec = NEC_VALUES[self.v_nec.get()]
         note = self.v_note.get().strip()
         pid = self.proj_map.get(self.v_proj.get())
@@ -1459,6 +1461,7 @@ class ExpensesApp(tk.Tk):
             self.v_date.set(date.today().isoformat())
         self.v_amount.set("")
         self.v_note.set("")
+        self.v_nec.set("")
         self.v_exc.set(0)
         self.v_proj.set(NONE_SUB)
         self.reload_projects_combo()
@@ -2044,19 +2047,16 @@ class ExpensesApp(tk.Tk):
         ttk.Entry(r1, textvariable=self.v_cbudget, width=10, justify="center").pack(side="right")
         r2 = ttk.Frame(f, style="Inner.TFrame")
         r2.pack(fill="x", pady=(px(8), 0))
-        lbl(r2, "النوع الافتراضي", first=True)
-        ttk.Combobox(r2, textvariable=self.v_cnec, state="readonly", width=10, justify="right",
-                     values=list(NEC_VALUES)).pack(side="right")
         ttk.Button(r2, text="حذف", style="Danger.TButton", command=self.delete_category).pack(side="left")
         ttk.Button(r2, text="حفظ التعديل", command=self.save_category).pack(side="left", padx=px(6))
         ttk.Button(r2, text="إضافة جديد", style="Accent.TButton", command=self.add_category).pack(side="left")
-        ttk.Label(f, text="الميزانية 0 = بدون حد. النوع الافتراضي يُقترح تلقائياً عند إدخال مصروف بهذا التصنيف.",
+        ttk.Label(f, text="الميزانية 0 = بدون حد. الضرورة (ضروري / غير ضروري) تحدّدها مع كل مصروف.",
                   style="Muted.TLabel", anchor="e").pack(fill="x", pady=(px(8), 0))
         e.bind("<Return>", lambda ev: self.add_category())
 
         fr, self.tree_cat = make_tree(
-            right, ("التصنيف", "النوع", "الميزانية", "صُرف هذا الشهر", "النسبة", "العمليات"),
-            (125, 85, 90, 115, 70, 75), height=8)
+            right, ("التصنيف", "الميزانية", "صُرف هذا الشهر", "النسبة", "العمليات"),
+            (150, 100, 125, 80, 85), height=8)
         fr.pack(fill="both", expand=True)
         self.tree_cat.bind("<<TreeviewSelect>>", self.on_cat_select)
 
@@ -2112,7 +2112,7 @@ class ExpensesApp(tk.Tk):
                 ratio = s / budget
                 pct = f"{ratio * 100:.0f}%"
                 tags = ("over",) if ratio > 1 else ("near",) if ratio >= 0.8 else ()
-            self.tree_cat.add((with_icon(name), NEC_LABELS[nec], fmt(budget) if budget else "—", fmt(s), pct,
+            self.tree_cat.add((with_icon(name), fmt(budget) if budget else "—", fmt(s), pct,
                                counts.get(cid, 0)), tags=tags, iid=f"c{cid}")
         if self.sel_cat and self.tree_cat.exists(f"c{self.sel_cat}"):
             self.tree_cat.selection_set(f"c{self.sel_cat}")
@@ -2159,7 +2159,7 @@ class ExpensesApp(tk.Tk):
         except ValueError:
             messagebox.showerror(APP_TITLE, "أدخل رقماً صحيحاً للميزانية (0 = بدون).")
             return None
-        return name, budget, NEC_VALUES[self.v_cnec.get()]
+        return name, budget, NEC_VALUES.get(self.v_cnec.get(), 1)
 
     def add_category(self):
         f = self.category_form()
@@ -2322,8 +2322,6 @@ class ExpensesApp(tk.Tk):
         info = self.cat_info.get(self.v_rcat.get())
         subs = sorted(self.sub_map.get(info[0], {})) if info else []
         set_combo(self.cb_rsub, self.v_rsub, [NONE_SUB] + subs, NONE_SUB)
-        if user and info:
-            self.v_rnec.set(NEC_LABELS[info[2]])
 
     def clear_rec_form(self):
         self.editing_rec = None
