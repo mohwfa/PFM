@@ -715,7 +715,7 @@ class ExpensesApp(tk.Tk):
         tk.Label(header, text="  💰  " + APP_TITLE, bg=C["header"], fg=C["header_text"],
                  font=(FONT, 14, "bold")).pack(side="right", padx=px(14))
         today = date.today()
-        tk.Label(header, text=f"{today.day} {MONTHS_AR[today.month - 1]} {today.year}   •   {hijri_label(today)}",
+        tk.Label(header, text=today_label(today),
                  bg=C["header"], fg=C["header_muted"], font=(FONT, 10)).pack(side="left", padx=px(18))
         self.btn_lock = tk.Button(header, text="🔒 قفل", bg=C["header"], fg=C["header_muted"], bd=0,
                                   relief="flat", font=(FONT, 10), cursor="hand2", command=self.lock,
@@ -980,7 +980,7 @@ class ExpensesApp(tk.Tk):
         w.resizable(False, False)
         w.transient(self)
         set_app_icon(w)
-        v_cur = tk.StringVar(value=self.db.get_setting("currency", ""))
+        v_cur = tk.StringVar(value=self.db.get_setting("currency", "") or DEFAULT_CURRENCY)
         # الأرصدة الافتتاحية: حساب «النقد» الموجود + أي حسابات أخرى (بنك، محفظة...)
         first = next((r for r in self.db.accounts() if r[0] == self.db.default_account()), None)
         kind_labels = list(ACCOUNT_KINDS.values())
@@ -1009,6 +1009,8 @@ class ExpensesApp(tk.Tk):
                 self.db.set_setting("currency", v_cur.get().strip())
                 self.db.set_setting("theme", THEME_VALUES.get(v_theme.get(), "auto"))
                 self.save_opening_rows(acc_rows)
+            elif not self.db.get_setting("currency"):
+                self.db.set_setting("currency", DEFAULT_CURRENCY)   # العملة الافتراضية: الدينار الليبي
             self.db.set_setting("onboarded", "1")
             w.destroy()
             self.reload_all(select="home")
@@ -1039,8 +1041,7 @@ class ExpensesApp(tk.Tk):
         def step_currency(h):
             tk.Label(h, text="العملة:", bg=C["card"], fg=C["text"], font=(FONT, 10)).pack(side="right")
             cb = ttk.Combobox(h, textvariable=v_cur, width=12, justify="center",
-                              values=["ر.س", "د.إ", "د.ك", "ر.ق", "ر.ع", "د.ب", "د.م", "ج.م", "د.أ", "د.ج",
-                                      "د.ت", "$", "€", "£"])
+                              values=CURRENCY_CHOICES)
             cb.pack(side="right", padx=px(8))
             tk.Label(h, text="المظهر:", bg=C["card"], fg=C["text"], font=(FONT, 10)).pack(side="right",
                                                                                          padx=(px(16), 0))
@@ -3810,7 +3811,7 @@ class ExpensesApp(tk.Tk):
         gen.pack(fill="x")
         self.v_currency, self.v_budget, self.v_theme = tk.StringVar(), tk.StringVar(), tk.StringVar()
         for i, (text, widget) in enumerate((
-            ("رمز العملة (مثال: ر.س، د.م، $):", ttk.Entry(gen, textvariable=self.v_currency, width=12, justify="center")),
+            ("رمز العملة (مثال: د.ل، ر.س، $):", ttk.Entry(gen, textvariable=self.v_currency, width=12, justify="center")),
             ("الميزانية الشهرية العامة (0 = بدون):", ttk.Entry(gen, textvariable=self.v_budget, width=12, justify="center")),
             ("مظهر التطبيق:", cb_theme := ttk.Combobox(gen, textvariable=self.v_theme, state="readonly", width=18,
                                                        justify="right", values=list(THEME_LABELS.values()))),
@@ -3842,6 +3843,18 @@ class ExpensesApp(tk.Tk):
         self.lbl_path = ttk.Label(info, style="Muted.TLabel", anchor="e", justify="right", wraplength=wrap)
         self.lbl_path.pack(fill="x", pady=(px(6), px(8)))
         ttk.Button(info, text="فتح مجلد البيانات", command=self.open_data_folder).pack(anchor="e")
+
+        ab = ttk.LabelFrame(right, text=" حول البرنامج ")
+        ab.pack(fill="x", pady=(px(12), 0))
+        ttk.Label(ab, text=f"{APP_TITLE}   •   إعداد: {AUTHOR_NAME}", style="Card.TLabel", anchor="e").pack(fill="x")
+        wr = ttk.Frame(ab, style="Inner.TFrame")
+        wr.pack(fill="x", pady=(px(6), 0))
+        ttk.Label(wr, text="للتواصل والاقتراحات عبر واتساب:", style="Card.TLabel").pack(side="right")
+        wa = ttk.Label(wr, text="\u200e" + AUTHOR_WHATSAPP, style="Card.TLabel", foreground=C["accent"], cursor="hand2")
+        wa.pack(side="right", padx=(px(6), 0))
+        wa.bind("<Button-1>", lambda e: webbrowser.open(AUTHOR_WHATSAPP_URL))
+        ttk.Button(wr, text="مراسلة", style="Small.TButton",
+                   command=lambda: webbrowser.open(AUTHOR_WHATSAPP_URL)).pack(side="left")
 
 
         bk = ttk.LabelFrame(left, text=" النسخ الاحتياطي ")
@@ -3901,6 +3914,7 @@ class ExpensesApp(tk.Tk):
                    command=self.first_run).pack(side="left", padx=(0, px(6)))
         self.lbl_ver = ttk.Label(up, style="Muted.TLabel", anchor="e")
         self.lbl_ver.pack(fill="x", pady=(px(4), 0))
+
 
     def refresh_settings(self):
         self.v_zakat.set(1 if self.db.get_setting("zakat_reminder", "1") == "1" else 0)
@@ -4120,7 +4134,7 @@ class ExpensesApp(tk.Tk):
         head = tk.Frame(win, bg="#047857")
         head.pack(fill="x")
         tk.Label(head, text=title, bg="#047857", fg="white", font=(FONT, 15, "bold")).pack(anchor="e", padx=px(20), pady=(px(16), px(2)))
-        tk.Label(head, text=f"{hijri_label(date.today())}   •   تنبيه الزكاة والصدقة" + ("   (تجربة)" if test else ""),
+        tk.Label(head, text=f"تنبيه الزكاة والصدقة   •   {hijri_label(date.today())}" + ("   (تجربة)" if test else ""),
                  bg="#047857", fg="#d1fae5", font=(FONT, 9)).pack(anchor="e", padx=px(20), pady=(0, px(14)))
         box = ttk.Frame(win, style="Card.TFrame", padding=(px(22), px(16)))
         box.pack(fill="both", expand=True, padx=px(12), pady=px(12))

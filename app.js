@@ -4,11 +4,13 @@
 "use strict";
 
 const APP_NAME = "المدير المالي الشخصي";
-const VERSION = "1.6";
+const VERSION = "1.7";
 const BACKUP_DAYS = 14;   // التذكير بالنسخ الاحتياطي بعد هذه المدة
 const SNOOZE_DAYS = 3;    // «ذكّرني لاحقاً»
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 const WEEKDAYS = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+const DEFAULT_CURRENCY = "د.ل";   // الدينار الليبي
+const AUTHOR = { name: "محمد وفاء", whatsapp: "+218918622763", url: "https://wa.me/218918622763" };
 const ACCOUNT_KINDS = { cash: "نقد", bank: "حساب مصرفي", wallet: "محفظة إلكترونية", other: "أخرى" };
 // أيقونة ولون ثابت لكل تصنيف — نفس القواعد في برنامج الكمبيوتر (pfm_core.py)
 const CAT_ICON_RULES = [
@@ -701,7 +703,7 @@ function renderSettings() {
   return `${standalone ? "" : `<div class="note-box"><b>📲 ثبّت التطبيق على الشاشة الرئيسية</b>
       في الآيفون: اضغط زر <b>المشاركة</b> في Safari ثم <b>«إضافة إلى الشاشة الرئيسية»</b>. وفي أندرويد: قائمة Chrome ← «تثبيت التطبيق».</div>`}
     <div class="card"><h3>عام</h3>
-      <div class="field"><label>رمز العملة</label><input id="s-cur" value="${esc(getSetting("currency", ""))}" placeholder="مثال: د.ع"></div>
+      <div class="field"><label>رمز العملة</label><input id="s-cur" value="${esc(getSetting("currency", ""))}" placeholder="مثال: د.ل"></div>
       <div class="field"><label>الميزانية الشهرية</label><input id="s-bud" inputmode="decimal" value="${getBudget() || ""}" placeholder="0 = بدون"></div>
       <div class="field"><label>المظهر</label><select id="s-theme">
         <option value="auto" ${t === "auto" ? "selected" : ""}>تلقائي (حسب الهاتف)</option>
@@ -726,7 +728,11 @@ function renderSettings() {
     <div class="card"><h3>معلومات</h3>
       <p class="muted" style="margin:0">المصروفات: ${counts[0]} • الدخل: ${counts[1]}<br>البيانات محفوظة في هذا الهاتف فقط، ولا تُرسل إلى أي مكان.<br>${APP_NAME} — نسخة الهاتف ${VERSION}</p>
       <button class="btn" data-act="wizard" style="font-size:13px">إعادة تشغيل معالج البدء</button>
-      <button class="btn danger" data-act="wipe">مسح بيانات الهاتف</button></div>`;
+      <button class="btn danger" data-act="wipe">مسح بيانات الهاتف</button></div>
+    <div class="card"><h3>حول البرنامج</h3>
+      <p class="muted" style="margin:0">${APP_NAME}<br>إعداد: <b>${AUTHOR.name}</b><br>للتواصل والاقتراحات عبر واتساب:
+        <a href="${AUTHOR.url}" target="_blank" rel="noopener" dir="ltr" style="unicode-bidi:isolate">${AUTHOR.whatsapp}</a></p>
+      <a class="btn primary" href="${AUTHOR.url}" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none">💬 مراسلة عبر واتساب</a></div>`;
 }
 
 /* ================================================================ نافذة الإضافة والتعديل */
@@ -812,7 +818,7 @@ function needsOnboarding() {
 }
 function openWizard(step = 0) {
   const dots = [0, 1, 2].map(i => `<span class="${i === step ? "on" : ""}"></span>`).join("");
-  const cur = getSetting("currency", ""), curs = ["ر.س", "د.إ", "د.ك", "ر.ق", "ر.ع", "د.ب", "د.م", "ج.م", "د.أ", "د.ع", "$", "€"];
+  const cur = getSetting("currency", "") || DEFAULT_CURRENCY, curs = ["د.ل", "ر.س", "د.إ", "د.ك", "ر.ق", "ر.ع", "د.ب", "د.م", "ج.م", "د.أ", "د.ع", "$", "€"];
   const steps = [
     `<h2>مرحباً بك 👋</h2><p class="muted">خطوتان سريعتان لتجهيز التطبيق. ما عملتك؟</p>
      <div class="chips">${curs.map(c => `<button class="chip ${c === cur ? "on" : ""}" data-act="wz-cur" data-v="${esc(c)}">${esc(c)}</button>`).join("")}</div>
@@ -1082,7 +1088,7 @@ document.addEventListener("click", async e => {
       document.querySelectorAll("[data-act='wz-cur']").forEach(x => x.classList.toggle("on", x === b)); break;
     case "wz-next": await wizardNext(+b.dataset.step); break;
     case "wz-addacc": readWzAccs(); wzAccRows().push(wzAccRows().length === 1 ? { name: "البنك", kind: "bank", bal: "" } : { name: "", kind: "wallet", bal: "" }); openWizard(1); break;
-    case "wz-skip": setSetting("onboarded", "1"); await persist(); closeSheet(); render(); break;
+    case "wz-skip": if (!getSetting("currency")) setSetting("currency", DEFAULT_CURRENCY); setSetting("onboarded", "1"); await persist(); closeSheet(); render(); break;
     case "wizard": openWizard(0); break;
     case "f-save": await saveForm(); break;
     case "f-delete":

@@ -365,6 +365,21 @@ def hijri_to_date(y, m, d):
     return date.fromordinal(_tabular_to_jd(y, m, d) - 1721425)
 
 
+WEEKDAYS_FULL = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]   # حسب date.weekday()
+DEFAULT_CURRENCY = "د.ل"
+CURRENCY_CHOICES = ["د.ل", "ر.س", "د.إ", "د.ك", "ر.ق", "ر.ع", "د.ب", "د.م", "ج.م", "د.أ", "د.ج", "د.ت", "د.ع",
+                    "$", "€", "£"]
+AUTHOR_NAME = "محمد وفاء"
+AUTHOR_WHATSAPP = "+218918622763"
+AUTHOR_WHATSAPP_URL = "https://wa.me/218918622763"
+
+
+def today_label(g):
+    """تاريخ اليوم للعرض: يبدأ باسم اليوم حتى يُعرض النص العربي من اليمين صحيحاً
+    (النص الذي يبدأ برقم يُقلب ترتيبه في نوافذ ويندوز)."""
+    return f"{WEEKDAYS_FULL[g.weekday()]} {g.day} {MONTHS_AR[g.month - 1]} {g.year} م   •   {hijri_label(g)}"
+
+
 def hijri_label(g):
     y, m, d = hijri_from_date(g)
     return f"{d} {HIJRI_MONTHS[m - 1]} {y} هـ"
