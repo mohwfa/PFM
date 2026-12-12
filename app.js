@@ -4,7 +4,7 @@
 "use strict";
 
 const APP_NAME = "المدير المالي الشخصي";
-const VERSION = "1.9";
+const VERSION = "2.0";
 const BACKUP_DAYS = 14;   // التذكير بالنسخ الاحتياطي بعد هذه المدة
 const SNOOZE_DAYS = 3;    // «ذكّرني لاحقاً»
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
@@ -544,11 +544,12 @@ const sheetHead = title => `<div class="grab"></div><div class="head"><h2>${titl
 
 function render() {
   applyTheme();
-  const titles = { home: "الرئيسية", tx: "الحركات", wealth: "أموالي", settings: "الإعدادات" };
+  const sub = SUB_PAGES[state.tab];   // صفحات «المزيد» (التقارير، التصنيفات، الإعدادات...)
+  const titles = { home: "الرئيسية", tx: "الحركات", wealth: "أموالي", more: "المزيد" };
   const withMonth = state.tab === "home" || state.tab === "tx";
-  const body = { home: renderHome, tx: renderTx, wealth: renderWealth, settings: renderSettings }[state.tab]();
+  const body = sub ? sub.render() : { home: renderHome, tx: renderTx, wealth: renderWealth, more: renderMore }[state.tab]();
   $("#app").innerHTML = `
-    <header class="top"><h1>${titles[state.tab]}</h1>
+    <header class="top">${sub ? `<h1><button class="back" data-act="tab" data-tab="more" aria-label="رجوع">→</button>${sub.title}</h1>` : `<h1>${titles[state.tab]}</h1>`}
       ${withMonth ? `<div class="monthnav"><button data-act="month" data-k="-1" aria-label="الشهر السابق">›</button>
         <span>${ymLabel(state.month)}</span><button data-act="month" data-k="1" aria-label="الشهر التالي">‹</button></div>` : ""}
     </header>
@@ -556,11 +557,11 @@ function render() {
     <nav class="bottom">
       ${navBtn("home", "🏠", "الرئيسية")}${navBtn("tx", "🧾", "الحركات")}
       <button class="fab" data-act="add" aria-label="إضافة">+</button>
-      ${navBtn("wealth", "💼", "أموالي")}${navBtn("settings", "⚙️", "الإعدادات")}
+      ${navBtn("wealth", "💼", "أموالي")}${navBtn("more", "☰", "المزيد", !!sub)}
     </nav>`;
 }
-const navBtn = (tab, icon, label) =>
-  `<button class="${state.tab === tab ? "on" : ""}" data-act="tab" data-tab="${tab}"><span class="i">${icon}</span>${label}</button>`;
+const navBtn = (tab, icon, label, on = false) =>
+  `<button class="${state.tab === tab || on ? "on" : ""}" data-act="tab" data-tab="${tab}"><span class="i">${icon}</span>${label}</button>`;
 
 /* ---------- الرئيسية */
 function renderHome() {
@@ -682,28 +683,6 @@ function txListHtml() {
   }).join("");
 }
 
-/* ---------- أموالي */
-function renderWealth() {
-  const w = netWorth();
-  const gain = w.invest - w.investCost;
-  return `<div class="card hero"><div class="label">صافي الثروة</div><div class="big">${money(w.net)}</div>
-    <div class="row"><div class="mini"><div class="label">الحسابات</div><div class="v">${S(w.cash)}</div></div>
-    <div class="mini"><div class="label">الاستثمارات</div><div class="v">${N(w.invest)}</div></div></div></div>
-    <div class="card"><h3>الحسابات <a href="#" data-act="acc-new">+ حساب</a></h3>
-      ${w.accs.map(a => `<button class="acc" data-act="acc" data-id="${a.id}"><div><div class="n">${esc(a.name)}</div>
-        <div class="k">${ACCOUNT_KINDS[a.kind] || esc(a.kind)} • افتتاحي ${N(a.opening)}</div></div>
-        <div class="b ${a.balance < 0 ? "danger" : ""}">${S(a.balance)}</div></button>`).join("")}
-      ${w.accs.some(a => a.balance < 0) ? `<div class="note-box" style="margin:8px 0 0"><b>رصيد سالب؟</b>اضغط على الحساب وأدخل رصيده الافتتاحي.</div>` : ""}
-    </div>
-    <div class="card"><h3>ملخص</h3>
-      <div class="acc"><div class="n">الاستثمارات (القيمة الحالية)</div><div class="b">${N(w.invest)}</div></div>
-      ${w.investCost ? `<div class="acc"><div class="k">الربح / الخسارة غير المحققة</div><div class="b ${gain >= 0 ? "success" : "danger"}">${S(gain, true)}</div></div>` : ""}
-      <div class="acc"><div class="n">لي عند الآخرين</div><div class="b">${N(w.recv)}</div></div>
-      <div class="acc"><div class="n">عليّ للآخرين</div><div class="b ${w.pay ? "danger" : ""}">${N(w.pay)}</div></div>
-    </div>
-    <p class="muted" style="text-align:center">لإدارة الاستثمار والديون والتحويلات استخدم برنامج الكمبيوتر.</p>`;
-}
-
 /* ---------- الإعدادات */
 function renderSettings() {
   const standalone = ANDROID || matchMedia("(display-mode: standalone)").matches || navigator.standalone;
@@ -750,7 +729,7 @@ const form = {};
 function openAdd(kind = "exp", row = null) {
   const cats = categories();
   Object.assign(form, { kind, id: row ? row.id : null, amount: "", cat: null, sub: null, nec: null, acc: defaultAccount(),
-    date: todayISO(), note: "", exc: 0, source: "" });
+    date: todayISO(), note: "", exc: 0, source: "", proj: null });
   if (row) Object.assign(form, row);
   else if (cats.length) {
     const last = +getSetting("mobile_last_cat", 0);
@@ -784,11 +763,19 @@ function drawForm() {
       `<option value="${a.id}" ${a.id === form.acc ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
       <div><div class="lbl" style="margin-top:0">التاريخ</div><input id="f-date" type="date" value="${form.date}"></div></div>
     <div class="lbl">ملاحظة</div><input id="f-note" value="${esc(form.note)}" placeholder="اختياري" style="width:100%">
+    ${form.kind === "exp" ? projectFieldHtml() : ""}
     ${form.kind === "exp" ? `<label class="switch">مصروف استثنائي (كبير وغير متكرر)<input type="checkbox" id="f-exc" ${form.exc ? "checked" : ""}></label>` : ""}
     <button class="btn primary" data-act="f-save">${edit ? "حفظ التعديل" : "إضافة"}</button>
     ${edit ? `<button class="btn danger" data-act="f-delete">حذف</button>` : ""}`);
   const a = $("#f-amount", el);
   if (!edit && !form.amount) setTimeout(() => a.focus(), 250);
+}
+// خانة المشروع: المشاريع الجارية (ومشروع مكتمل إذا كانت الدفعة القديمة له)
+function projectFieldHtml() {
+  const ps = q("SELECT id, name, closed FROM projects ORDER BY closed, start_date DESC, id DESC").filter(p => !p[2] || p[0] === form.proj);
+  if (!ps.length) return "";
+  return `<div class="lbl">المشروع <span class="muted" style="font-weight:400">(دفعة لمشروع تُحسب استثنائية)</span></div>
+    <select id="f-proj" style="width:100%"><option value="0">بدون</option>${ps.map(p => `<option value="${p[0]}" ${p[0] === form.proj ? "selected" : ""}>🏗️ ${esc(p[1])}</option>`).join("")}</select>`;
 }
 /* ---------- المصروفات المتكررة كثيراً: إضافة بلمسة واحدة */
 function favorites() {
@@ -841,7 +828,7 @@ function openWizard(step = 0) {
        <input id="wz-bal${i}" inputmode="decimal" value="${esc(r.bal)}" placeholder="0.00" autocomplete="off"></div>`).join("")}
      ${wzAccRows().length < 6 ? `<button class="btn" data-act="wz-addacc" style="font-size:13px">+ حساب آخر (بنك، محفظة...)</button>` : ""}`,
     `<h2>كل شيء جاهز ✓</h2><p class="muted">• اضغط <b>+</b> لإضافة مصروف أو دخل.<br>• المصروفات التي تكررها تظهر لاحقاً كأزرار ⭐ تُسجَّل بلمسة واحدة.<br>
-     • الرئيسية تقارن مصروفاتك بالشهر الماضي.<br>• صدّر نسخة احتياطية وادمجها مع برنامج الكمبيوتر من «الإعدادات».</p>`,
+     • الرئيسية تقارن مصروفاتك بالشهر الماضي.<br>• التقارير والمتكررة والمشاريع والزكاة في «المزيد».<br>• صدّر نسخة احتياطية وادمجها مع برنامج الكمبيوتر من «المزيد ← الإعدادات».</p>`,
   ];
   sheet(`<div class="grab"></div><div class="wizard"><div class="dots">${dots}</div>${steps[step]}
     <button class="btn primary" data-act="wz-next" data-step="${step}">${step === 2 ? "ابدأ الاستخدام" : "التالي"}</button>
@@ -896,6 +883,7 @@ function readForm() {
   if (g("f-note")) form.note = g("f-note").value;
   if (g("f-exc")) form.exc = g("f-exc").checked ? 1 : 0;
   if (g("f-source")) form.source = g("f-source").value;
+  if (g("f-proj")) form.proj = +g("f-proj").value || null;
 }
 async function saveForm() {
   readForm();
@@ -906,10 +894,11 @@ async function saveForm() {
   if (form.kind === "exp") {
     if (!form.cat) return toast("اختر تصنيفاً", true);
     if (form.nec !== 0 && form.nec !== 1) return toast("حدّد: ضروري أم غير ضروري؟", true);
-    if (form.id) run("UPDATE expenses SET date=?, amount=?, category_id=?, sub_id=?, necessary=?, note=?, exceptional=?, account_id=? WHERE id=?",
-      [form.date, amount, form.cat, form.sub || null, form.nec, note, form.exc, form.acc, form.id]);
-    else run("INSERT INTO expenses(date, amount, category_id, sub_id, necessary, note, exceptional, account_id) VALUES (?,?,?,?,?,?,?,?)",
-      [form.date, amount, form.cat, form.sub || null, form.nec, note, form.exc, form.acc]);
+    if (form.proj) form.exc = 1;   // دفعات المشاريع استثنائية دائماً (مثل برنامج الكمبيوتر)
+    if (form.id) run("UPDATE expenses SET date=?, amount=?, category_id=?, sub_id=?, necessary=?, note=?, exceptional=?, project_id=?, account_id=? WHERE id=?",
+      [form.date, amount, form.cat, form.sub || null, form.nec, note, form.exc, form.proj || null, form.acc, form.id]);
+    else run("INSERT INTO expenses(date, amount, category_id, sub_id, necessary, note, exceptional, project_id, account_id) VALUES (?,?,?,?,?,?,?,?,?)",
+      [form.date, amount, form.cat, form.sub || null, form.nec, note, form.exc, form.proj || null, form.acc]);
     setSetting("mobile_last_cat", form.cat);
   } else {
     const src = form.source.trim();
@@ -919,7 +908,7 @@ async function saveForm() {
   }
   setSetting("mobile_last_acc", form.acc);
   await persist();
-  const warn = !form.id && form.kind === "exp" && !form.exc ? budgetWarning(form.date, form.cat, amount) : "";
+  const warn = form.id || form.kind !== "exp" ? "" : form.proj ? projectWarning(form.proj, amount) : !form.exc ? budgetWarning(form.date, form.cat, amount) : "";
   closeSheet();
   state.month = form.date.slice(0, 7);
   render();
@@ -940,10 +929,18 @@ function budgetWarning(d, cid, amount) {
   }
   return msgs.join("<br>");
 }
+function projectWarning(pid, amount) {
+  const [name, budget] = q1("SELECT name, budget FROM projects WHERE id=?", [pid]);
+  const spent = val("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE project_id=?", [pid]), before = spent - amount;
+  if (budget <= 0) return "";
+  if (before <= budget && budget < spent) return `⛔ تجاوزت ميزانية مشروع ${esc(name)}: ${N(spent)} من ${N(budget)}`;
+  if (before < budget * .8 && budget * .8 <= spent && spent <= budget) return `⚠️ صرفت ${Math.round(spent / budget * 100)}% من ميزانية مشروع ${esc(name)}`;
+  return "";
+}
 function openEdit(kind, id) {
   if (kind === "exp") {
-    const [d, amt, cid, sid, nec, note, exc, acc] = q1("SELECT date, amount, category_id, sub_id, necessary, note, exceptional, account_id FROM expenses WHERE id=?", [id]);
-    openAdd("exp", { id, date: d, amount: String(amt), cat: cid, sub: sid, nec, note: note || "", exc, acc: acc || defaultAccount() });
+    const [d, amt, cid, sid, nec, note, exc, acc, pid] = q1("SELECT date, amount, category_id, sub_id, necessary, note, exceptional, account_id, project_id FROM expenses WHERE id=?", [id]);
+    openAdd("exp", { id, date: d, amount: String(amt), cat: cid, sub: sid, nec, note: note || "", exc, acc: acc || defaultAccount(), proj: pid || null });
   } else {
     const [d, amt, src, note, acc] = q1("SELECT date, amount, source, note, account_id FROM income WHERE id=?", [id]);
     openAdd("inc", { id, date: d, amount: String(amt), source: src, note: note || "", acc: acc || defaultAccount() });
@@ -984,6 +981,8 @@ function bytesToB64(bytes) {
 }
 // يستدعيها تطبيق أندرويد بعد حفظ الملف أو مشاركته
 window.onAndroidFileDone = async ok => {
+  const kind = window.androidFileKind; window.androidFileKind = "";
+  if (kind === "report") return toast(ok ? "تم حفظ الملف ✓" : "لم يُحفظ الملف", !ok);
   if (!ok) return toast("لم يُحفظ الملف", true);
   await markBackedUp(); render(); toast("تم حفظ النسخة الاحتياطية ✓");
 };
@@ -1146,7 +1145,7 @@ document.addEventListener("click", async e => {
     case "and-update": checkAndroidUpdate(true); break;
     case "and-save": case "and-share": {
       const p = exportAndroid.pending; closeSheet();
-      if (p) ANDROID[act === "and-save" ? "saveFile" : "shareFile"](p.name, p.b64);
+      if (p) { window.androidFileKind = "backup"; ANDROID[act === "and-save" ? "saveFile" : "shareFile"](p.name, p.b64); }
       break;
     }
     case "merge": $("#merge-file").click(); break;
@@ -1191,7 +1190,7 @@ document.addEventListener("change", async e => {
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Enter" && e.target.closest(".sheet") && e.target.tagName === "INPUT" && e.target.type !== "date") {
-    const save = $(".sheet [data-act='f-save'], .sheet [data-act='acc-save'], .sheet [data-act='pw-save']");
+    const save = $(".sheet [data-act='f-save'], .sheet [data-act='acc-save'], .sheet [data-act='pw-save'], .sheet [data-act='tr-save'], .sheet [data-act='cat-save'], .sheet [data-act='proj-save'], .sheet [data-act='rec-save']");
     if (save) { e.preventDefault(); save.click(); }
   }
 });
@@ -1210,7 +1209,10 @@ function start() {
   render();
   if (n) toast(`تم تسجيل ${n} عملية متكررة مستحقة تلقائياً`);
   if (needsOnboarding()) setTimeout(() => openWizard(0), 300);
-  else if (!getSetting("onboarded")) { setSetting("onboarded", "1"); persist(); }
+  else {
+    if (!getSetting("onboarded")) { setSetting("onboarded", "1"); persist(); }
+    setTimeout(checkZakat, 1500);
+  }
 }
 async function init() {
   try {
@@ -1233,6 +1235,7 @@ async function init() {
 window.androidBack = () => {
   if (document.querySelector(".sheet-wrap")) { closeSheet(); return true; }
   if (document.querySelector(".lock")) return false;
+  if (SUB_PAGES[state.tab]) { state.tab = "more"; render(); scrollTo(0, 0); return true; }
   if (state.tab !== "home") { state.tab = "home"; render(); scrollTo(0, 0); return true; }
   return false;
 };
@@ -1251,4 +1254,5 @@ async function checkAndroidUpdate(manual = false) {
 }
 const androidUpdateAvailable = () => ANDROID && +(localStorage.getItem("android_latest") || 0) > ANDROID.versionCode();
 function renderUpdateBanner() { if (androidUpdateAvailable() && state.tab === "home" && db) render(); }
-init();
+// البدء بعد تحميل كل الملفات (ومنها features.js)
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();

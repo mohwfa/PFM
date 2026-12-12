@@ -10,6 +10,8 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
 import android.util.Base64;
 import android.view.View;
 import android.view.Window;
@@ -45,6 +47,16 @@ public class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> pickCallback;
     private byte[] pendingBytes;
+    private WebView printView;   // يبقى موجوداً حتى تنتهي الطباعة
+
+    /** نوع الملف حسب امتداده (للحفظ والمشاركة). */
+    static String mimeOf(String name) {
+        String n = name.toLowerCase();
+        if (n.endsWith(".xlsx")) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        if (n.endsWith(".html")) return "text/html";
+        if (n.endsWith(".csv")) return "text/csv";
+        return "application/octet-stream";
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -164,7 +176,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("application/octet-stream");
+                i.setType(mimeOf(name));
                 i.putExtra(Intent.EXTRA_TITLE, name);
                 try {
                     startActivityForResult(i, REQ_SAVE);
@@ -186,17 +198,38 @@ public class MainActivity extends Activity {
                 }
                 Uri uri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f);
                 Intent send = new Intent(Intent.ACTION_SEND);
-                send.setType("application/octet-stream");
+                send.setType(mimeOf(name));
                 send.putExtra(Intent.EXTRA_STREAM, uri);
                 send.putExtra(Intent.EXTRA_SUBJECT, name);
                 send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 runOnUiThread(() -> {
-                    startActivity(Intent.createChooser(send, "مشاركة النسخة الاحتياطية"));
+                    startActivity(Intent.createChooser(send, "مشاركة الملف"));
                     notifyJs(true);
                 });
             } catch (Exception e) {
                 notifyJs(false);
             }
+        }
+
+        /** طباعة تقرير أو حفظه ملف PDF عبر خدمة الطباعة في أندرويد. */
+        @JavascriptInterface
+        public void printHtml(String title, String html) {
+            runOnUiThread(() -> {
+                WebView v = new WebView(MainActivity.this);
+                v.getSettings().setJavaScriptEnabled(false);
+                v.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+                        if (pm != null) {
+                            pm.print(title, view.createPrintDocumentAdapter(title),
+                                    new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build());
+                        }
+                    }
+                });
+                v.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+                printView = v;
+            });
         }
 
         /** هل الهاتف على الوضع الداكن؟ (أدق من استعلام المتصفح داخل التطبيق) */

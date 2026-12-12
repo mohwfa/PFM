@@ -11,6 +11,7 @@ on:
       - "android/**"
       - "index.html"
       - "app.js"
+      - "features.js"
       - "style.css"
       - "sql-wasm.*"
       - "icons/**"
@@ -46,7 +47,7 @@ jobs:
         run: |
           W=android/app/src/main/assets/www
           mkdir -p $W
-          cp index.html app.js style.css sql-wasm.js sql-wasm.wasm manifest.webmanifest $W/
+          cp index.html app.js features.js style.css sql-wasm.js sql-wasm.wasm manifest.webmanifest $W/
           cp -r icons $W/
           ls -la $W
 

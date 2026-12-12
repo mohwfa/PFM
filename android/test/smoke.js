@@ -1,5 +1,6 @@
 // اختبار آلي لتطبيق أندرويد على محاكي حقيقي (يُشغَّل في GitHub Actions):
-// معالج البدء، وإضافة مصروف، وزر الرجوع، وبقاء البيانات بعد إغلاق التطبيق، والتصدير، والمظهر الداكن.
+// معالج البدء، وإضافة مصروف، وزر الرجوع، وبقاء البيانات بعد إغلاق التطبيق، والتصدير، والمظهر الداكن،
+// والاستثمار والديون بالعملات والتقارير وتصديرها إلى Excel وPDF.
 const { _android: android } = require("playwright");
 const fs = require("fs");
 const path = require("path");
@@ -23,6 +24,8 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
     page.on("pageerror", e => errors.push("pageerror: " + e.message));
     page.on("console", m => { if (m.type() === "error") errors.push("console: " + m.text()); });
     await page.waitForSelector("nav.bottom, .wizard, .lock", { timeout: 60000 });
+    // تنبيه الزكاة قد يظهر عند التشغيل في مواسمه، فنوقفه حتى لا يغطي أزرار الاختبار
+    await page.evaluate(() => window.db && setSetting("zakat_reminder", "0"));
     await sleep(800);
     return page;
   };
@@ -72,15 +75,18 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   }
   check("الرجوع يغلق النافذة", !(await page.$(".sheet-wrap")), `(${presses} ضغطة)`);
   check("التطبيق ما زال مفتوحاً", String(await device.shell("dumpsys activity activities | grep -i resumed")).includes(PKG));
-  await page.click('[data-act="tab"][data-tab="settings"]');
+  await page.click('[data-act="tab"][data-tab="more"]'); await page.click('[data-act="tab"][data-tab="settings"]');
   await sleep(400);
   await shot("5_settings");
+  await device.shell("input keyevent KEYCODE_BACK");
+  await sleep(500);
+  check("الرجوع من الإعدادات إلى «المزيد»", await page.evaluate(() => state.tab === "more"));
   await device.shell("input keyevent KEYCODE_BACK");
   await sleep(500);
   check("الرجوع إلى الرئيسية", await page.evaluate(() => state.tab === "home"));
 
   // 4) التصدير: نافذة الحفظ/المشاركة ثم قائمة المشاركة في النظام
-  await page.click('[data-act="tab"][data-tab="settings"]');
+  await page.click('[data-act="tab"][data-tab="more"]'); await page.click('[data-act="tab"][data-tab="settings"]');
   await sleep(300);
   await page.click('.card [data-act="export"]');
   await page.waitForSelector('[data-act="and-share"]');
@@ -108,6 +114,41 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
     JSON.stringify(await page.evaluate(() => [AndroidApp.systemDark(), matchMedia("(prefers-color-scheme: dark)").matches])));
   await shot("9_dark");
   await device.shell("cmd uimode night no");
+  await sleep(1500);
+  page = await launch();
+
+  // 7) ميزات برنامج الكمبيوتر: الاستثمار، والدين بعملة أجنبية، والتقارير والتصدير
+  const C = async s => { await page.click(s); await sleep(250); };
+  await C('[data-act="tab"][data-tab="wealth"]'); await C('[data-act="wseg"][data-v="inv"]');
+  await C('[data-act="as-new"]'); await C('[data-act="as-kind"][data-v="عملات أجنبية"]'); await C('[data-act="as-save"]');
+  await page.fill("#ao-qty", "100"); await page.fill("#ao-price", "5"); await C('[data-act="ao-save"]');
+  check("شراء عملة أجنبية", await page.evaluate(() => holding(1).qty === 100));
+  await C('[data-act="close"]'); await C('[data-act="wseg"][data-v="loan"]');
+  await C('[data-act="loan-new"]'); await page.fill("#l-person", "أحمد"); await page.fill("#l-amount", "40");
+  await page.selectOption("#l-cur", "دولار"); await sleep(300);
+  await page.selectOption("#l-src", { label: "مدخراتي: دولار" }); await C('[data-act="loan-save"]');
+  check("دين بالدولار من المدخرات", await page.evaluate(() => holding(1).qty === 60 && Math.abs(netWorth().recv - 200) < 0.01),
+    JSON.stringify(await page.evaluate(() => [holding(1).qty, netWorth().recv])));
+  await shot("10_loan");
+  await C('[data-act="close"]');
+  await C('[data-act="tab"][data-tab="more"]'); await C('[data-act="tab"][data-tab="reports"]');
+  check("صفحة التقارير", !!(await page.$(".stats")));
+  await shot("11_reports");
+  await C('[data-act="export-data"]'); await C('[data-act="exp-xlsx"]');
+  await sleep(2500);
+  await shot("12_xlsx_picker");
+  const pick = String(await device.shell("dumpsys window | grep -E 'mCurrentFocus' | head -1"));
+  console.log("بعد تصدير Excel:", pick.trim());
+  check("نافذة حفظ ملف Excel", /documentsui|DocumentsActivity|files/i.test(pick), pick.trim());
+  await device.shell("input keyevent KEYCODE_BACK"); await sleep(1200);
+  await C('[data-act="export-data"]'); await C('[data-act="exp-pdf"]');
+  await sleep(3500);
+  await shot("13_print");
+  const pr = String(await device.shell("dumpsys window | grep -E 'mCurrentFocus' | head -1"));
+  console.log("بعد تقرير PDF:", pr.trim());
+  check("نافذة الطباعة / PDF", /print/i.test(pr), pr.trim());
+  await device.shell("input keyevent KEYCODE_BACK"); await sleep(1200);
+  check("التطبيق ما زال يعمل بعد التصدير", String(await device.shell("dumpsys activity activities | grep -i resumed")).includes(PKG));
 
   check("لا أخطاء في الصفحة", errors.length === 0, errors.join(" | "));
   fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify({ results, errors }, null, 2));
