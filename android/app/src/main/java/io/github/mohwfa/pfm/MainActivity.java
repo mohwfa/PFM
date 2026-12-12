@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -196,6 +197,13 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 notifyJs(false);
             }
+        }
+
+        /** هل الهاتف على الوضع الداكن؟ (أدق من استعلام المتصفح داخل التطبيق) */
+        @JavascriptInterface
+        public boolean systemDark() {
+            return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    == Configuration.UI_MODE_NIGHT_YES;
         }
 
         /** لون شريط الحالة ليطابق مظهر التطبيق (فاتح / داكن). */

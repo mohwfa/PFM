@@ -102,8 +102,10 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
 
   // 6) المظهر الداكن
   await device.shell("cmd uimode night yes");
+  await sleep(1500);
   page = await launch();
-  check("المظهر الداكن", (await page.evaluate(() => document.documentElement.dataset.theme)) === "dark");
+  check("المظهر الداكن", (await page.evaluate(() => document.documentElement.dataset.theme)) === "dark",
+    JSON.stringify(await page.evaluate(() => [AndroidApp.systemDark(), matchMedia("(prefers-color-scheme: dark)").matches])));
   await shot("9_dark");
   await device.shell("cmd uimode night no");
 

@@ -4,7 +4,7 @@
 "use strict";
 
 const APP_NAME = "المدير المالي الشخصي";
-const VERSION = "1.8";
+const VERSION = "1.9";
 const BACKUP_DAYS = 14;   // التذكير بالنسخ الاحتياطي بعد هذه المدة
 const SNOOZE_DAYS = 3;    // «ذكّرني لاحقاً»
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
@@ -515,7 +515,8 @@ async function setPassword(pw, hint) {
 /* ================================================================ الواجهة العامة */
 function applyTheme() {
   const t = getSetting("mobile_theme", "auto");
-  const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  const sysDark = ANDROID && ANDROID.systemDark ? ANDROID.systemDark() : matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = t === "dark" || (t === "auto" && sysDark);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   if (ANDROID && applyTheme.last !== dark) { applyTheme.last = dark; try { ANDROID.setDark(dark); } catch (e) { } }
 }
