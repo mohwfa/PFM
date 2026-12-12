@@ -63,13 +63,13 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   // 3) زر الرجوع: يغلق النافذة، ثم يعود للرئيسية
   await page.click(".fab");
   await page.waitForSelector(".sheet-wrap");
-  await device.input.press("Back");
+  await device.shell("input keyevent KEYCODE_BACK");
   await sleep(500);
   check("الرجوع يغلق النافذة", !(await page.$(".sheet-wrap")));
   await page.click('[data-act="tab"][data-tab="settings"]');
   await sleep(400);
   await shot("5_settings");
-  await device.input.press("Back");
+  await device.shell("input keyevent KEYCODE_BACK");
   await sleep(500);
   check("الرجوع إلى الرئيسية", await page.evaluate(() => state.tab === "home"));
 
@@ -84,7 +84,7 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   await shot("7_share_chooser");
   const focused = await device.shell("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | head -2");
   console.log("النافذة الظاهرة بعد المشاركة:", String(focused).trim().replace(/\s+/g, " "));
-  await device.input.press("Back");
+  await device.shell("input keyevent KEYCODE_BACK");
   await sleep(1000);
   check("تسجيل النسخة الاحتياطية", !!(await page.evaluate(() => getSetting("mobile_last_backup"))));
 
