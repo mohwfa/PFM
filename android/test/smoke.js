@@ -22,7 +22,8 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
     const wv = await device.webView({ pkg: PKG }, { timeout: 60000 });
     const page = await wv.page();
     page.on("pageerror", e => errors.push("pageerror: " + e.message));
-    page.on("console", m => { if (m.type() === "error") errors.push("console: " + m.text()); });
+    // أخطاء الاتصال (مثل التحقق من التحديث والمحاكي بلا إنترنت) ليست أخطاء في التطبيق
+    page.on("console", m => { if (m.type() === "error" && !/net::ERR_/.test(m.text())) errors.push("console: " + m.text()); });
     await page.waitForSelector("nav.bottom, .wizard, .lock", { timeout: 60000 });
     // تنبيه الزكاة قد يظهر عند التشغيل في مواسمه، فنوقفه حتى لا يغطي أزرار الاختبار
     await page.evaluate(() => window.db && setSetting("zakat_reminder", "0"));
