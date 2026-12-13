@@ -44,8 +44,9 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   await page.click('[data-act="wz-addacc"]');
   await page.fill("#wz-bal1", "20000");
   await shot("2_wizard_balances");
-  await page.click('[data-act="wz-next"]');
-  await page.click('[data-act="wz-next"]');
+  await page.click('[data-act="wz-next"][data-step="1"]');
+  await page.click('[data-act="wz-next"][data-step="2"]');   // ينتظر ظهور الخطوة الأخيرة قبل الضغط
+  await page.waitForSelector(".sheet-wrap", { state: "detached" });
   await sleep(500);
   const accs = await page.evaluate(() => balances().map(a => [a.name, a.balance]));
   check("الأرصدة الافتتاحية", JSON.stringify(accs) === JSON.stringify([["النقد", 1500], ["البنك", 20000]]), JSON.stringify(accs));
