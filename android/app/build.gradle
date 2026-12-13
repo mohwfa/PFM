@@ -5,7 +5,7 @@ plugins {
 // رقم الإصدار من رقم تشغيل البناء في GitHub Actions (أو 1 عند البناء المحلي)
 def buildNumber = (project.findProperty("buildNumber") ?: "1") as int
 def keystoreFile = System.getenv("PFM_KEYSTORE")
-def keyPassword = System.getenv("PFM_KEY_PASSWORD")
+def pfmPassword = System.getenv("PFM_KEY_PASSWORD")
 
 android {
     namespace "io.github.mohwfa.pfm"
@@ -20,12 +20,12 @@ android {
     }
 
     signingConfigs {
-        if (keystoreFile && keyPassword) {
+        if (keystoreFile && pfmPassword) {
             release {
                 storeFile file(keystoreFile)
-                storePassword keyPassword
+                storePassword pfmPassword
                 keyAlias "pfm"
-                keyPassword keyPassword
+                keyPassword pfmPassword
             }
         }
     }
@@ -34,7 +34,7 @@ android {
         release {
             minifyEnabled false
             // دون مفتاح التوقيع يُوقَّع بمفتاح التطوير (للاختبار فقط، لا يُنشر)
-            signingConfig keystoreFile && keyPassword ? signingConfigs.release : signingConfigs.debug
+            signingConfig keystoreFile && pfmPassword ? signingConfigs.release : signingConfigs.debug
         }
     }
 
