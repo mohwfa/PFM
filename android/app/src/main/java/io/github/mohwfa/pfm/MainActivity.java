@@ -10,6 +10,8 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.print.PrintAttributes;
 import android.print.PrintManager;
 import android.util.Base64;
@@ -48,6 +50,10 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> pickCallback;
     private byte[] pendingBytes;
     private WebView printView;   // يبقى موجوداً حتى تنتهي الطباعة
+    private WebUpdater updater;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    /** إن لم تُبلغ الواجهة المنزّلة بنجاح تشغيلها خلال هذه المدة نعود إلى المدمجة. */
+    static final long TRIAL_TIMEOUT = 20000;
 
     /** نوع الملف حسب امتداده (للحفظ والمشاركة). */
     static String mimeOf(String name) {
@@ -61,9 +67,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+        if (isDebug()) {
             WebView.setWebContentsDebuggingEnabled(true);
         }
+        updater = new WebUpdater(this, bundledVersion());
+        if (isDebug() && getIntent() != null && getIntent().getStringExtra("updateBase") != null) {
+            // للاختبار الآلي فقط: خادم تحديثات محلي بدل GitHub
+            updater.base = getIntent().getStringExtra("updateBase");
+            updater.apiUrl = updater.base + "/api";
+        }
+        updater.select();
         web = new WebView(this);
         web.setBackgroundColor(Color.TRANSPARENT);
         setContentView(web);
@@ -115,13 +128,44 @@ public class MainActivity extends Activity {
         });
 
         web.addJavascriptInterface(new Bridge(), "AndroidApp");
+        loadApp();
+    }
+
+    private boolean isDebug() {
+        return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
+    private int bundledVersion() {
+        try {
+            PackageInfo p = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? (int) p.getLongVersionCode() : p.versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** تحميل الواجهة، ومراقبة النسخة المنزّلة في أول تشغيل لها. */
+    private void loadApp() {
+        ui.removeCallbacks(trialCheck);
+        web.clearCache(true);
         web.loadUrl(START_URL);
+        if (updater.onTrial()) ui.postDelayed(trialCheck, TRIAL_TIMEOUT);
+    }
+
+    private final Runnable trialCheck = () -> {
+        if (updater.onTrial()) revertWeb();
+    };
+
+    private void revertWeb() {
+        updater.revert();
+        loadApp();
     }
 
     /** ملفات التطبيق من مجلد assets، مع نوع wasm الصحيح لمكتبة sql.js. */
     private WebResourceResponse openAsset(String path) {
         try {
-            InputStream in = getAssets().open(path);
+            InputStream in = path.startsWith("www/") ? updater.open(path.substring(4)) : null;
+            if (in == null) in = getAssets().open(path);
             String mime = path.endsWith(".html") ? "text/html"
                     : path.endsWith(".js") ? "application/javascript"
                     : path.endsWith(".css") ? "text/css"
@@ -167,6 +211,51 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return "";
             }
+        }
+
+        /** إصدار الجزء الأصلي، لتعرف الواجهة ما تدعمه دوال الجسر. */
+        @JavascriptInterface
+        public int nativeApi() {
+            return WebUpdater.NATIVE_API;
+        }
+
+        /** رقم نسخة الواجهة المستخدمة الآن (المدمجة = رقم إصدار التطبيق). */
+        @JavascriptInterface
+        public int webVersion() {
+            return updater.activeVersion;
+        }
+
+        /** الواجهة اشتغلت بنجاح. */
+        @JavascriptInterface
+        public void webReady() {
+            updater.confirm();
+            ui.post(() -> ui.removeCallbacks(trialCheck));
+        }
+
+        /** الواجهة فشلت في التشغيل: إن كانت منزّلة نعود إلى المدمجة. */
+        @JavascriptInterface
+        public void webFailed(String why) {
+            ui.post(() -> {
+                if (updater.onTrial()) revertWeb();
+            });
+        }
+
+        /** التحقق من التحديثات وتنزيلها في الخلفية؛ النتيجة تصل إلى window.onAndroidUpdate. */
+        @JavascriptInterface
+        public void checkUpdates() {
+            new Thread(() -> {
+                String r = updater.check().toString();
+                web.post(() -> web.evaluateJavascript("window.onAndroidUpdate && onAndroidUpdate(" + r + ")", null));
+            }, "pfm-update").start();
+        }
+
+        /** تطبيق التحديث المنزّل الآن (إعادة تحميل الواجهة). */
+        @JavascriptInterface
+        public void applyUpdate() {
+            ui.post(() -> {
+                updater.select();
+                loadApp();
+            });
         }
 
         /** حفظ ملف في مكان يختاره المستخدم (التنزيلات، Google Drive...). */

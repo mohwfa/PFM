@@ -76,6 +76,12 @@ jobs:
           mkdir -p out
           cp android/app/build/outputs/apk/release/app-release.apk out/PFM-Android.apk
           cp android/app/build/outputs/apk/debug/app-debug.apk out/PFM-Android-debug.apk
+          # ملفات الواجهة للتحديث التلقائي داخل التطبيق (دون إعادة تثبيت)
+          (cd android/app/src/main/assets/www && zip -qrX "$GITHUB_WORKSPACE/out/PFM-Web.zip" .)
+          NATIVE=$(grep -oP 'NATIVE_API = \K\d+' android/app/src/main/java/io/github/mohwfa/pfm/WebUpdater.java)
+          SHA=$(sha256sum out/PFM-Web.zip | cut -d' ' -f1)
+          echo "{\"version\": ${{ github.run_number }}, \"minNative\": $NATIVE, \"sha256\": \"$SHA\"}" > out/web-bundle.json
+          cat out/web-bundle.json
           rm -f $RUNNER_TEMP/pfm.jks
           ls -la out
 
@@ -144,13 +150,17 @@ jobs:
           tag_name: android-${{ github.run_number }}
           name: تطبيق أندرويد 1.0.${{ github.run_number }}
           make_latest: false
-          files: out/PFM-Android.apk
+          files: |
+            out/PFM-Android.apk
+            out/PFM-Web.zip
+            out/web-bundle.json
           body: |
             تطبيق «المدير المالي الشخصي» لأندرويد.
 
             **التثبيت:** نزّل الملف `PFM-Android.apk` على هاتفك وافتحه. إن طُلب منك، اسمح بالتثبيت من هذا المصدر (Chrome أو مدير الملفات).
-            **التحديث:** ثبّت النسخة الجديدة فوق القديمة، وتبقى بياناتك كما هي.
-            **نقل بياناتك من نسخة المتصفح:** صدّر نسخة احتياطية من نسخة المتصفح (الإعدادات ← تصدير)، ثم استوردها في التطبيق.
+            **التحديث:** تلقائي؛ ينزّل التطبيق التحديثات بنفسه ويطبّقها عند فتحه مرة أخرى. وإن طلب منك التطبيق تثبيت نسخة جديدة، فثبّت هذا الملف فوق القديم وتبقى بياناتك كما هي.
+            (الملفان `PFM-Web.zip` و`web-bundle.json` يستخدمهما التطبيق للتحديث التلقائي، ولا حاجة لتنزيلهما.)
+            **نقل بياناتك من نسخة المتصفح:** صدّر نسخة احتياطية من نسخة المتصفح (المزيد ← الإعدادات ← تصدير)، ثم استوردها في التطبيق.
 
       - name: حذف إصدارات أندرويد القديمة (يبقى آخر 3)
         env:

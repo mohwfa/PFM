@@ -1,5 +1,5 @@
 // يحفظ ملفات التطبيق في الهاتف ليعمل دون إنترنت، ويحدّثها في الخلفية عند توفر الاتصال
-const CACHE = "pfm-v12";
+const CACHE = "pfm-v13";
 const FILES = ["./", "index.html", "app.js", "features.js", "style.css", "sql-wasm.js", "sql-wasm.wasm", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/icon-maskable-512.png"];
 

@@ -16,9 +16,9 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   const [device] = await android.devices();
   console.log("device:", device.model(), device.serial());
   const errors = [];
-  const launch = async () => {
+  const launch = async (extra = "") => {
     await device.shell(`am force-stop ${PKG}`);
-    await device.shell(`am start -W -n ${PKG}/.MainActivity`);
+    await device.shell(`am start -W -n ${PKG}/.MainActivity ${extra}`);
     const wv = await device.webView({ pkg: PKG }, { timeout: 60000 });
     const page = await wv.page();
     page.on("pageerror", e => errors.push("pageerror: " + e.message));
@@ -159,6 +159,68 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   check("نافذة الطباعة / PDF", /print/i.test(pr), pr.trim());
   await device.shell("input keyevent KEYCODE_BACK"); await sleep(1200);
   check("التطبيق ما زال يعمل بعد التصدير", String(await device.shell("dumpsys activity activities | grep -i resumed")).includes(PKG));
+
+  // 8) التحديث التلقائي للواجهة دون إعادة تثبيت (من خادم محلي يحاكي صفحة الإصدارات)
+  const ROOT = path.join(__dirname, "..", "..");
+  const makeBundle = (v, appJs) => {
+    const d = path.join(OUT, "bundle-" + v), zip = path.join(OUT, `web-${v}.zip`);
+    fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d, { recursive: true });
+    for (const f of ["index.html", "app.js", "features.js", "style.css", "sql-wasm.js", "sql-wasm.wasm", "manifest.webmanifest"])
+      fs.copyFileSync(path.join(ROOT, f), path.join(d, f));
+    fs.cpSync(path.join(ROOT, "icons"), path.join(d, "icons"), { recursive: true });
+    fs.writeFileSync(path.join(d, "app.js"), appJs(fs.readFileSync(path.join(d, "app.js"), "utf8")));
+    fs.rmSync(zip, { force: true });
+    require("child_process").execSync(`cd "${d}" && zip -qrX "${zip}" .`);
+    const data = fs.readFileSync(zip);
+    return { zip: data, meta: JSON.stringify({ version: v, minNative: 1, sha256: require("crypto").createHash("sha256").update(data).digest("hex") }) };
+  };
+  const bundles = {
+    900000: makeBundle(900000, js => js + "\nwindow.PFM_WEB_TEST = 1;\n"),
+    900001: makeBundle(900001, () => 'throw new Error("PFM_TEST_BROKEN");\n'),
+  };
+  let latest = 900000;
+  const server = require("http").createServer((req, res) => {
+    const m = /^\/releases\/download\/android-(\d+)\/(PFM-Web\.zip|web-bundle\.json)$/.exec(req.url);
+    if (req.url === "/api") { res.end(JSON.stringify([{ tag_name: "android-" + latest }, { tag_name: "desktop-1" }])); return; }
+    if (m && bundles[m[1]]) { res.end(m[2] === "PFM-Web.zip" ? bundles[m[1]].zip : bundles[m[1]].meta); return; }
+    res.statusCode = 404; res.end();
+  });
+  await new Promise(r => server.listen(8099, "0.0.0.0", r));
+  const UPD = "--es updateBase http://10.0.2.2:8099";
+  const askUpdate = async () => {
+    await page.evaluate(() => { window.__lastUpdate = null; checkAndroidUpdate(true); });
+    await page.waitForFunction(() => window.__lastUpdate && __lastUpdate.state !== "busy", null, { timeout: 90000 });
+    return page.evaluate(() => window.__lastUpdate);
+  };
+  const vc = await page.evaluate(() => AndroidApp.versionCode());
+  page = await launch(UPD);
+  let up = await askUpdate();
+  check("تنزيل تحديث الواجهة", up.state === "ready" && up.version === 900000, JSON.stringify(up));
+  await sleep(500);
+  check("زر «تطبيق الآن»", !!(await page.$('[data-act="and-apply"]')));
+  await shot("14_update_ready");
+  await page.click('[data-act="and-apply"]');
+  await page.waitForFunction(() => window.PFM_WEB_TEST === 1 && document.querySelector("nav.bottom"), null, { timeout: 60000 });
+  check("تطبيق التحديث فوراً مع بقاء البيانات", await page.evaluate(() => AndroidApp.webVersion() === 900000 && val("SELECT COUNT(*) FROM expenses") === 1),
+    JSON.stringify(await page.evaluate(() => [AndroidApp.webVersion(), val("SELECT COUNT(*) FROM expenses")])));
+  page = await launch();
+  check("التحديث باقٍ بعد إعادة التشغيل", await page.evaluate(() => window.PFM_WEB_TEST === 1 && AndroidApp.webVersion() === 900000));
+  await shot("15_updated");
+  // نسخة معطوبة: يجب أن يعود التطبيق تلقائياً إلى النسخة المدمجة ولا يعيد تنزيلها
+  latest = 900001;
+  page = await launch(UPD);
+  up = await askUpdate();
+  check("تنزيل النسخة المعطوبة", up.state === "ready" && up.version === 900001, JSON.stringify(up));
+  const errBefore = errors.length;
+  page = await launch();   // تفشل النسخة المعطوبة ثم يعود التطبيق إلى المدمجة خلال ثوانٍ
+  errors.length = errBefore;   // أخطاء النسخة المعطوبة متوقعة
+  check("العودة التلقائية إلى النسخة المدمجة", await page.evaluate(v => !window.PFM_WEB_TEST && AndroidApp.webVersion() === v && val("SELECT COUNT(*) FROM expenses") === 1, vc),
+    JSON.stringify(await page.evaluate(() => [AndroidApp.webVersion(), window.PFM_WEB_TEST || 0])));
+  await shot("16_reverted");
+  page = await launch(UPD);
+  up = await askUpdate();
+  check("لا يعيد تنزيل النسخة المعطوبة", up.state === "none", JSON.stringify(up));
+  server.close();
 
   check("لا أخطاء في الصفحة", errors.length === 0, errors.join(" | "));
   if (results.some(r => !r.ok)) console.log("سجل الأعطال:\n" + String(await device.shell("logcat -d -b crash")).slice(-4000) +

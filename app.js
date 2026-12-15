@@ -578,6 +578,10 @@ function renderHome() {
       احفظها في «الملفات» أو iCloud أو أرسلها لنفسك، حتى لا تضيع بياناتك إذا حذفت التطبيق أو غيّرت هاتفك.
       <div class="btn-row" style="margin-top:6px"><button class="btn primary" data-act="export" style="margin-top:4px">تصدير الآن</button>
       <button class="btn" data-act="snooze-backup" style="margin-top:4px">ذكّرني لاحقاً</button></div></div>` : "";
+  if (state.webUpdateReady && !androidUpdateAvailable())
+    html += `<div class="note-box"><b>🆕 تحديث جاهز للتطبيق</b>
+      نُزّلت نسخة جديدة، وتُطبَّق تلقائياً عند فتح التطبيق مرة أخرى. بياناتك تبقى كما هي.
+      <div class="btn-row" style="margin-top:6px"><button class="btn primary" data-act="and-apply" style="margin-top:4px">تطبيق الآن</button></div></div>`;
   if (androidUpdateAvailable())
     html += `<div class="note-box"><b>🆕 تتوفر نسخة جديدة من التطبيق</b>
       نزّلها وثبّتها فوق النسخة الحالية، وتبقى بياناتك كما هي.
@@ -714,7 +718,7 @@ function renderSettings() {
         <div class="btn-row"><button class="btn" data-act="lock-now">🔒 قفل الآن</button><button class="btn danger" data-act="pw-remove">إزالة كلمة المرور</button></div>`
         : `<p class="muted" style="margin-top:0">غير محمي بكلمة مرور.</p><button class="btn" data-act="pw-set">تعيين كلمة مرور</button>`}</div>
     <div class="card"><h3>معلومات</h3>
-      <p class="muted" style="margin:0">المصروفات: ${counts[0]} • الدخل: ${counts[1]}<br>البيانات محفوظة في هذا الهاتف فقط، ولا تُرسل إلى أي مكان.<br>${APP_NAME} — ${ANDROID ? `تطبيق أندرويد ${esc(ANDROID.versionName())}` : `نسخة الهاتف ${VERSION}`}</p>
+      <p class="muted" style="margin:0">المصروفات: ${counts[0]} • الدخل: ${counts[1]}<br>البيانات محفوظة في هذا الهاتف فقط، ولا تُرسل إلى أي مكان.<br>${APP_NAME} — ${ANDROID ? `تطبيق أندرويد ${esc(ANDROID.versionName())}${webUpdates() && ANDROID.webVersion() > ANDROID.versionCode() ? ` (الواجهة ${ANDROID.webVersion()})` : ""}` : `نسخة الهاتف ${VERSION}`}</p>
       ${ANDROID ? `<button class="btn" data-act="and-update" style="font-size:13px">التحقق من وجود تحديث</button>` : ""}
       <button class="btn" data-act="wizard" style="font-size:13px">إعادة تشغيل معالج البدء</button>
       <button class="btn danger" data-act="wipe">مسح بيانات الهاتف</button></div>
@@ -1143,6 +1147,7 @@ document.addEventListener("click", async e => {
     }
     case "import": $("#import-file").click(); break;
     case "and-update": checkAndroidUpdate(true); break;
+    case "and-apply": ANDROID.applyUpdate(); break;
     case "and-save": case "and-share": {
       const p = exportAndroid.pending; closeSheet();
       if (p) { window.androidFileKind = "backup"; ANDROID[act === "and-save" ? "saveFile" : "shareFile"](p.name, p.b64); }
@@ -1224,7 +1229,10 @@ async function init() {
     applyTheme();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     if (getSetting("pw_hash")) showLock(); else start();
+    if (ANDROID && ANDROID.webReady) ANDROID.webReady();   // الواجهة اشتغلت (ولو كانت تحديثاً منزّلاً)
+    announceWebUpdate();
   } catch (err) {
+    if (ANDROID && ANDROID.webFailed) ANDROID.webFailed(String(err && err.message || err));   // يعود إلى النسخة المدمجة
     $("#app").innerHTML = `<div class="empty"><div class="e">⚠️</div>تعذر تشغيل التطبيق.<br><span class="muted">${esc(err.message || err)}</span></div>`;
     console.error(err);
   }
@@ -1239,11 +1247,15 @@ window.androidBack = () => {
   if (state.tab !== "home") { state.tab = "home"; render(); scrollTo(0, 0); return true; }
   return false;
 };
-// التحقق من وجود نسخة أحدث من تطبيق أندرويد (مرة في اليوم على الأكثر)
+// التحديثات في تطبيق أندرويد (مرة في اليوم على الأكثر): التطبيق ينزّل الواجهة الجديدة بنفسه من صفحة الإصدارات
+// ويطبّقها عند التشغيل التالي، ولا يحتاج تثبيت ملف APK جديد إلا إذا تغيّر الجزء الأصلي من التطبيق.
+const webUpdates = () => !!(ANDROID && ANDROID.checkUpdates);
 async function checkAndroidUpdate(manual = false) {
-  try {
-    const today = todayISO();
-    if (!manual && localStorage.getItem("android_update_checked") === today) return renderUpdateBanner();
+  const today = todayISO();
+  if (!manual && localStorage.getItem("android_update_checked") === today) return renderUpdateBanner();
+  checkAndroidUpdate.manual = manual;
+  if (webUpdates()) return ANDROID.checkUpdates();   // النتيجة تصل إلى onAndroidUpdate
+  try {   // نسخ التطبيق القديمة: التحقق فقط من وجود ملف APK أحدث
     const r = await fetch("https://api.github.com/repos/mohwfa/PFM/releases?per_page=20", { cache: "no-store" });
     const rel = (await r.json()).map(x => /^android-(\d+)$/.exec(x.tag_name)).filter(Boolean).map(m => +m[1]);
     localStorage.setItem("android_update_checked", today);
@@ -1252,7 +1264,26 @@ async function checkAndroidUpdate(manual = false) {
     if (manual) toast(androidUpdateAvailable() ? "تتوفر نسخة جديدة ✓" : "لديك أحدث نسخة");
   } catch (e) { if (manual) toast("تعذر الاتصال بالإنترنت", true); }
 }
+window.onAndroidUpdate = r => {
+  window.__lastUpdate = r;
+  const manual = checkAndroidUpdate.manual; checkAndroidUpdate.manual = false;
+  if (r.state === "busy") return;
+  if (r.state === "error") { if (manual) toast("تعذر الاتصال بالإنترنت", true); return; }
+  localStorage.setItem("android_update_checked", todayISO());
+  localStorage.setItem("android_latest", r.state === "apk" ? String(r.version) : "0");
+  state.webUpdateReady = r.state === "ready" ? r.version : 0;
+  if (r.state === "ready") toast(manual ? "نُزّل التحديث ✓ اضغط «تطبيق الآن» في الرئيسية" : "نُزّل تحديث للتطبيق، ويُطبَّق عند فتحه مرة أخرى");
+  else if (manual) toast(r.state === "apk" ? "تتوفر نسخة جديدة ✓" : "لديك أحدث نسخة");
+  renderUpdateBanner();
+};
+// بعد تطبيق تحديث منزّل: إشعار مرة واحدة
+function announceWebUpdate() {
+  if (!webUpdates()) return;
+  const v = ANDROID.webVersion(), last = +(localStorage.getItem("android_web_version") || 0);
+  localStorage.setItem("android_web_version", String(v));
+  if (last && v > last && v > ANDROID.versionCode()) setTimeout(() => toast("تم تحديث التطبيق ✓"), 600);
+}
 const androidUpdateAvailable = () => ANDROID && +(localStorage.getItem("android_latest") || 0) > ANDROID.versionCode();
-function renderUpdateBanner() { if (androidUpdateAvailable() && state.tab === "home" && db) render(); }
+function renderUpdateBanner() { if ((androidUpdateAvailable() || state.webUpdateReady) && state.tab === "home" && db) render(); }
 // البدء بعد تحميل كل الملفات (ومنها features.js)
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
