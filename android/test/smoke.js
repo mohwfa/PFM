@@ -199,6 +199,23 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
     await page.waitForFunction(() => window.__lastUpdate && __lastUpdate.state !== "busy", null, { timeout: 90000 });
     return page.evaluate(() => window.__lastUpdate);
   };
+  // إعادة تحميل الواجهة داخل التطبيق قد تنشئ صفحة جديدة في أدوات المطور، فنبحث عنها من جديد
+  const findPage = async (cond, timeout = 90000) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      const pid = String(await device.shell(`pidof ${PKG}`)).trim();
+      for (const w of device.webViews().filter(w => w.pkg() === PKG && String(w.pid()) === pid)) {
+        try {
+          const pg = await w.page();
+          for (const cand of [pg, ...pg.context().pages()]) {
+            try { if (await cand.evaluate(cond)) return cand; } catch (e) { }
+          }
+        } catch (e) { }
+      }
+      await sleep(1000);
+    }
+    throw new Error("لم تظهر الواجهة المطلوبة");
+  };
   const vc = await page.evaluate(() => AndroidApp.versionCode());
   page = await launch(UPD);
   let up = await askUpdate();
@@ -207,7 +224,7 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   check("زر «تطبيق الآن»", !!(await page.$('[data-act="and-apply"]')));
   await shot("14_update_ready");
   await page.click('[data-act="and-apply"]');
-  await page.waitForFunction(() => window.PFM_WEB_TEST === 1 && document.querySelector("nav.bottom"), null, { timeout: 60000 });
+  page = await findPage(() => window.PFM_WEB_TEST === 1 && !!document.querySelector("nav.bottom"));
   check("تطبيق التحديث فوراً مع بقاء البيانات", await page.evaluate(() => AndroidApp.webVersion() === 900000 && val("SELECT COUNT(*) FROM expenses") === 1),
     JSON.stringify(await page.evaluate(() => [AndroidApp.webVersion(), val("SELECT COUNT(*) FROM expenses")])));
   page = await launch();
@@ -218,9 +235,9 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   page = await launch(UPD);
   up = await askUpdate();
   check("تنزيل النسخة المعطوبة", up.state === "ready" && up.version === 900001, JSON.stringify(up));
-  const errBefore = errors.length;
-  page = await launch();   // تفشل النسخة المعطوبة ثم يعود التطبيق إلى المدمجة خلال ثوانٍ
-  errors.length = errBefore;   // أخطاء النسخة المعطوبة متوقعة
+  await device.shell(`am force-stop ${PKG}`);
+  await device.shell(`am start -W -n ${PKG}/.MainActivity`);   // تفشل النسخة المعطوبة ثم يعود التطبيق إلى المدمجة خلال ثوانٍ
+  page = await findPage(() => !!document.querySelector("nav.bottom") && !!window.AndroidApp && AndroidApp.webVersion() < 900000, 120000);
   check("العودة التلقائية إلى النسخة المدمجة", await page.evaluate(v => !window.PFM_WEB_TEST && AndroidApp.webVersion() === v && val("SELECT COUNT(*) FROM expenses") === 1, vc),
     JSON.stringify(await page.evaluate(() => [AndroidApp.webVersion(), window.PFM_WEB_TEST || 0])));
   await shot("16_reverted");
