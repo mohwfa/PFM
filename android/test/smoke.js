@@ -19,7 +19,14 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   const launch = async (extra = "") => {
     await device.shell(`am force-stop ${PKG}`);
     await device.shell(`am start -W -n ${PKG}/.MainActivity ${extra}`);
-    const wv = await device.webView({ pkg: PKG }, { timeout: 60000 });
+    // ننتظر واجهة العملية الجديدة نفسها، لا بقايا العملية التي أُغلقت للتو
+    let wv = null;
+    for (let i = 0; i < 120 && !wv; i++) {
+      const pid = String(await device.shell(`pidof ${PKG}`)).trim();
+      wv = device.webViews().find(w => w.pkg() === PKG && String(w.pid()) === pid) || null;
+      if (!wv) await sleep(500);
+    }
+    if (!wv) throw new Error("لم تظهر واجهة التطبيق");
     const page = await wv.page();
     page.on("pageerror", e => errors.push("pageerror: " + e.message));
     // أخطاء الاتصال (مثل التحقق من التحديث والمحاكي بلا إنترنت) ليست أخطاء في التطبيق
