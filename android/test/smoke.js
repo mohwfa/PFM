@@ -254,4 +254,12 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   const failed = results.filter(r => !r.ok);
   console.log(failed.length ? `فشل ${failed.length} اختبار` : "نجحت كل الاختبارات");
   process.exit(failed.length ? 1 : 0);
-})().catch(e => { console.error(e); process.exit(1); });
+})().catch(async e => {
+  console.error(e);
+  try {
+    const sh = c => require("child_process").execSync("adb shell " + JSON.stringify(c)).toString();
+    console.log("سجل الأعطال:\n" + sh("logcat -d -b crash").slice(-5000) + "\n" +
+      sh(`logcat -d -t 600 | grep -iE 'AndroidRuntime|${PKG}|chromium|pfm' | tail -80`));
+  } catch (x) { console.log("تعذر قراءة السجل", x.message); }
+  process.exit(1);
+});
