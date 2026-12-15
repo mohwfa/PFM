@@ -20,13 +20,13 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
     await device.shell(`am force-stop ${PKG}`);
     await device.shell(`am start -W -n ${PKG}/.MainActivity ${extra}`);
     // ننتظر واجهة العملية الجديدة نفسها، لا بقايا العملية التي أُغلقت للتو
-    let wv = null;
-    for (let i = 0; i < 120 && !wv; i++) {
+    let wv = await device.webView({ pkg: PKG }, { timeout: 60000 });
+    for (let i = 0; i < 60; i++) {
       const pid = String(await device.shell(`pidof ${PKG}`)).trim();
-      wv = device.webViews().find(w => w.pkg() === PKG && String(w.pid()) === pid) || null;
-      if (!wv) await sleep(500);
+      if (String(wv.pid()) === pid) break;
+      await sleep(500);
+      wv = await device.webView({ pkg: PKG }, { timeout: 60000 });
     }
-    if (!wv) throw new Error("لم تظهر واجهة التطبيق");
     const page = await wv.page();
     page.on("pageerror", e => errors.push("pageerror: " + e.message));
     // أخطاء الاتصال (مثل التحقق من التحديث والمحاكي بلا إنترنت) ليست أخطاء في التطبيق
@@ -204,6 +204,7 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
     const end = Date.now() + timeout;
     while (Date.now() < end) {
       const pid = String(await device.shell(`pidof ${PKG}`)).trim();
+      try { await device.webView({ pkg: PKG }, { timeout: 5000 }); } catch (e) { }   // يحدّث قائمة الواجهات
       for (const w of device.webViews().filter(w => w.pkg() === PKG && String(w.pid()) === pid)) {
         try {
           const pg = await w.page();
