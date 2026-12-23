@@ -233,3 +233,15 @@ header.top .back { width: 36px; height: 36px; border-radius: 11px; background: v
 .zk-q { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
 .zk-q .t { font-weight: 600; font-size: 14px; margin-bottom: 8px; }
 .zk-q .chips { margin: 0; }
+/* منتقي التاريخ العربي */
+.dateinp { text-align: right; cursor: pointer; caret-color: transparent; }
+.dp-wrap { position: fixed; inset: 0; z-index: 60; background: rgba(15, 23, 42, .5); display: flex; align-items: center;
+  justify-content: center; padding: 16px; animation: fade .15s ease; }
+.dp { background: var(--card); color: var(--text); border-radius: 18px; padding: 16px; width: 100%; max-width: 380px; box-shadow: 0 10px 40px rgba(0, 0, 0, .3); }
+.dp-h { font-weight: 700; font-size: 17px; margin-bottom: 12px; }
+.dp-sel { display: grid; grid-template-columns: 1fr 1.6fr 1.2fr; gap: 8px; }
+.dp-sel select { width: 100%; font-size: 17px; padding: 10px 8px; text-align: center; }
+.dp-l { color: var(--muted); font-size: 13.5px; margin: 10px 2px 14px; min-height: 18px; }
+.dp-b { display: flex; gap: 8px; flex-wrap: wrap; }
+.dp-b button { flex: 1; padding: 11px 6px; border-radius: 12px; background: var(--chip); font-weight: 600; font-size: 14.5px; color: var(--text); }
+.dp-b button.ok { background: var(--accent); color: #fff; }

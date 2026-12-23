@@ -1259,8 +1259,72 @@ async function init() {
   if (ANDROID) checkAndroidUpdate();   // التطبيق يحمل ملفاته معه، فلا حاجة لعامل الخدمة
   else if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
 }
+/* ================================================================ منتقي تاريخ عربي
+ * منتقي التاريخ في الآيفون وأندرويد يظهر بلغة الهاتف، فنستبدله بمنتقٍ عربي (يوم، شهر، سنة، مع التاريخ الهجري).
+ * قيمة الحقل تبقى بصيغة YYYY-MM-DD كما كانت، فلا يتغير شيء في بقية الكود. */
+function arabicDateInputs(root = document) {
+  for (const el of root.querySelectorAll('input[type="date"]')) {
+    el.type = "text"; el.readOnly = true; el.dataset.date = "1"; el.inputMode = "none";
+    el.classList.add("dateinp"); el.dir = "ltr";
+    if (!el.placeholder) el.placeholder = "اختر التاريخ";
+  }
+}
+let dpTarget = null;
+function openDatePicker(el) {
+  dpTarget = el;
+  const v = /^\d{4}-\d{2}-\d{2}$/.test(el.value) ? el.value : todayISO(), [y, m, d] = v.split("-").map(Number);
+  const ty = +todayISO().slice(0, 4), y0 = Math.min(1980, y), y1 = Math.max(ty + 10, y);
+  const opts = (a, b, sel, lab = x => x) => { let h = ""; for (let i = a; i <= b; i++) h += `<option value="${i}" ${i === sel ? "selected" : ""}>${lab(i)}</option>`; return h; };
+  const w = document.createElement("div");
+  w.className = "dp-wrap";
+  w.innerHTML = `<div class="dp" role="dialog" aria-label="اختر التاريخ"><div class="dp-h">اختر التاريخ</div>
+    <div class="dp-sel"><select id="dp-d" aria-label="اليوم">${opts(1, 31, d)}</select>
+      <select id="dp-m" aria-label="الشهر">${opts(1, 12, m, i => MONTHS[i - 1])}</select>
+      <select id="dp-y" aria-label="السنة">${opts(y0, y1, y)}</select></div>
+    <div class="dp-l" id="dp-l"></div>
+    <div class="dp-b"><button data-dp="today">اليوم</button>${el.required ? "" : `<button data-dp="clear">مسح</button>`}
+      <button data-dp="cancel">إلغاء</button><button data-dp="ok" class="ok">تم</button></div></div>`;
+  document.body.appendChild(w);
+  dpFix();
+}
+function dpValue() {
+  const y = +$("#dp-y").value, m = +$("#dp-m").value, d = +$("#dp-d").value;
+  return `${y}-${pad(m)}-${pad(d)}`;
+}
+function dpFix() {   // عدد أيام الشهر، ثم اسم اليوم والتاريخ الهجري
+  const y = +$("#dp-y").value, m = +$("#dp-m").value, days = new Date(Date.UTC(y, m, 0)).getUTCDate(), sd = $("#dp-d");
+  const keep = Math.min(+sd.value, days);
+  sd.innerHTML = Array.from({ length: days }, (_, i) => `<option value="${i + 1}" ${i + 1 === keep ? "selected" : ""}>${i + 1}</option>`).join("");
+  const v = dpValue();
+  $("#dp-l").textContent = `${WEEKDAYS[new Date(y, m - 1, keep).getDay()]} • ${typeof hijriLabel === "function" ? hijriLabel(v) : v}`;
+}
+function closeDatePicker(val) {
+  const el = dpTarget, w = $(".dp-wrap");
+  if (w) w.remove();
+  dpTarget = null;
+  if (el && val !== undefined && val !== el.value) {
+    el.value = val;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+}
+new MutationObserver(muts => { for (const mu of muts) for (const n of mu.addedNodes) if (n.nodeType === 1) arabicDateInputs(n.parentNode || n); })
+  .observe(document.documentElement, { childList: true, subtree: true });
+document.addEventListener("click", e => {
+  const inp = e.target.closest && e.target.closest("input[data-date]");
+  if (inp) { e.preventDefault(); inp.blur(); return openDatePicker(inp); }
+  const b = e.target.closest && e.target.closest("[data-dp]");
+  if (b) {
+    const k = b.dataset.dp;
+    if (k === "today") { const [y, m, d] = todayISO().split("-").map(Number); $("#dp-y").value = y; $("#dp-m").value = m; dpFix(); $("#dp-d").value = d; dpFix(); }
+    else closeDatePicker(k === "ok" ? dpValue() : k === "clear" ? "" : undefined);
+  } else if (e.target.classList && e.target.classList.contains("dp-wrap")) closeDatePicker();
+}, true);
+document.addEventListener("change", e => { if (e.target.id && e.target.id.startsWith("dp-")) { e.stopPropagation(); dpFix(); } }, true);
+
 // زر الرجوع في أندرويد: يغلق النافذة المفتوحة، ثم يعود إلى الرئيسية، ثم يخرج
 window.androidBack = () => {
+  if (document.querySelector(".dp-wrap")) { closeDatePicker(); return true; }
   if (document.querySelector(".sheet-wrap")) { closeSheet(); return true; }
   if (document.querySelector(".lock")) return false;
   if (SUB_PAGES[state.tab]) { state.tab = "more"; render(); scrollTo(0, 0); return true; }

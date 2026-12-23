@@ -442,9 +442,17 @@ header p { margin: 4px 0 0; color: #6b7280; font-size: 13px; }
 h2 { font-size: 15px; margin: 22px 0 8px; } table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th { background: #f1f4f9; color: #4b5563; text-align: right; padding: 7px 9px; } td { padding: 6px 9px; border-bottom: 1px solid #eef1f6; }
 tr.total td { font-weight: 700; background: #e8effd; color: #1d4ed8; } thead { display: table-header-group; } tr { break-inside: avoid; }
-footer { margin-top: 24px; color: #9ca3af; font-size: 11px; } @page { size: A4; margin: 14mm; }
-</style></head><body><header><h1>${esc(data.title || "")}</h1><p>${esc(data.subtitle || "")}</p></header>
+footer { margin-top: 24px; color: #9ca3af; font-size: 11px; }
+/* هامش الصفحة صفر حتى لا يطبع المتصفح الرابط والتاريخ في الهوامش؛ والمسافات بفواصل تتكرر في كل صفحة */
+@page { size: A4; margin: 0; }
+.pg { width: 100%; border-collapse: collapse; } .pg > * > tr > td { padding: 0; border: 0; background: none; }
+.pg > tbody > tr { break-inside: auto; } .pg .sp { height: 0; }
+@media print { body { margin: 0 14mm; } .pg .sp { height: 12mm; } }
+</style></head><body><table class="pg"><thead><tr><td><div class="sp"></div></td></tr></thead>
+<tfoot><tr><td><div class="sp"></div></td></tr></tfoot><tbody><tr><td>
+<header><h1>${esc(data.title || "")}</h1><p>${esc(data.subtitle || "")}</p></header>
 ${parts.join("")}<footer>${esc(APP_NAME)} — أُنشئ في ${todayISO()} ${pad(now.getHours())}:${pad(now.getMinutes())}</footer>
+</td></tr></tbody></table>
 ${autoPrint ? '<script>window.addEventListener("load", function () { setTimeout(function () { window.print(); }, 400); });</script>' : ""}</body></html>`;
 }
 let exportPending = null;
@@ -952,11 +960,11 @@ function zakatVerdict(r) {
   if (v.type === "missing") return ["أكمل المعلومات أولاً", `${r.missing.length} ${r.missing.length > 2 && r.missing.length < 11 ? "أسئلة" : "سؤال"}`, "نحتاج بعض المعلومات لنحسب زكاتك بدقة."];
   if (v.type === "due") return ["زكاتك الآن", money(v.amount), r.items.length && r.poolZakat > 0
     ? `2.5% من وعاء ${fmt(r.base)}، ومعها زكاة ما قبضته بعد سنين` : r.items.length ? "زكاة ما قبضته بعد سنة أو أكثر، عن سنة واحدة" : `2.5% من وعاء ${fmt(r.base)} حال عليه الحول`];
-  if (v.type === "below") return ["لا زكاة عليك الآن", "", `مالك الزكوي (${fmt(v.value)}) دون النصاب (${fmt(r.nisab)}).`];
-  if (v.type === "debt") return ["لا زكاة عليك الآن", "", `ديونك التي لا يقابلها شيء (${fmt(r.uncovered)}) تُخصم، فيبقى ${fmt(v.value)} وهو دون النصاب.`];
+  if (v.type === "below") return ["لا زكاة عليك الآن", "", `مالك الزكوي ${fmt(v.value)} دون النصاب ${fmt(r.nisab)}`];
+  if (v.type === "debt") return ["لا زكاة عليك الآن", "", `تُخصم ديونك التي لا يقابلها شيء ${fmt(r.uncovered)}، فيبقى ${fmt(v.value)} وهو دون النصاب ${fmt(r.nisab)}`];
   if (v.type === "wait") return ["يكتمل الحول يوم", hijriLabel(v.date), `${v.date} م${r.notCompleted ? ` — على ${fmt(r.upcoming[0].value)}` : ""}`];
   const C = val("SELECT MAX(date) FROM zakat_records");
-  return ["لا زكاة عليك الآن", "", C ? `أخرجت زكاة الحول الماضي في ${C}.` : "لا يوجد مال زكوي مسجل."];
+  return ["لا زكاة عليك الآن", "", C ? `أخرجت زكاة الحول الماضي في ${C}` : "لا يوجد مال زكوي مسجل"];
 }
 
 function renderZakat() {
