@@ -10,6 +10,7 @@
 
 import csv
 import os
+import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -676,6 +677,8 @@ class ExpensesApp(tk.Tk):
         self.bind_all("<F5>", lambda e: self.on_tab_change())
         self.after(30000, self.watch_theme)
         self.update_queue = []
+        self.update_ready = None   # (رقم البناء، مسار ملف التثبيت) بعد تنزيله والتحقق منه
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(4000, self.check_updates)
         if not db.get_setting("onboarded"):
             if db.counts()["expenses"] or db.counts()["income"] or db.get_setting("currency"):
@@ -725,7 +728,7 @@ class ExpensesApp(tk.Tk):
             self.btn_lock.pack(side="left", padx=px(4))
         self.lbl_update = tk.Label(header, text="", bg=C["header"], fg="#fbbf24", font=(FONT, 10, "bold"),
                                    cursor="hand2")
-        self.lbl_update.bind("<Button-1>", lambda e: webbrowser.open(RELEASES_PAGE))
+        self.lbl_update.bind("<Button-1>", lambda e: self.on_update_click())
         self.lbl_toast = tk.Label(header, text="", bg=C["header"], fg=C["success"], font=(FONT, 10))
         self.lbl_toast.pack(side="left", expand=True)
         if getattr(self, "update_text", ""):
@@ -914,43 +917,110 @@ class ExpensesApp(tk.Tk):
 
     # ------------------------------------------------------------ التحقق من التحديثات
     def check_updates(self, manual=False):
+        """يبحث عن نسخة أحدث، وفي النسخة المثبّتة ينزّلها في الخلفية ويتحقق منها، فتُثبَّت عند الإغلاق."""
         build = app_build()
         if build is None and not manual:
             return  # تشغيل من الملف المصدري: لا يوجد رقم إصدار
         if not manual and self.db.get_setting("update_check", "1") != "1":
             return
+        if self.update_ready:
+            if manual:
+                self.ask_apply_update()
+            return
+        installed = installed_dir() is not None
         result = []
 
         def work():
             try:
-                result.append(fetch_latest_build())
-            except Exception as ex:
+                info = fetch_latest_release()
+                path = None
+                if info and installed and build is not None and info["build"] and info["build"] > build:
+                    path = download_update(info)
+                result.append((info, path))
+            except Exception as ex:   # لا إنترنت، أو ملف لا يطابق بصمته
                 result.append(ex)
 
+        if manual and installed:
+            self.toast("جارٍ البحث عن تحديث…")
         threading.Thread(target=work, daemon=True).start()
 
         def poll(n=0):
             if not self.winfo_exists():
                 return
-            if not result and n < 60:
+            if not result and n < 1200:   # حتى 5 دقائق للتنزيل
                 return self.after(250, lambda: poll(n + 1))
-            latest = result[0] if result else None
-            if isinstance(latest, int) and build is not None and latest > build:
-                self.update_text = f"🆕 تتوفر نسخة جديدة 1.0.{latest} — اضغط للتنزيل"
-                self.lbl_update.configure(text=self.update_text)
-                self.lbl_update.pack(side="left", padx=px(10), before=self.lbl_toast)
+            res = result[0] if result else None
+            if not isinstance(res, tuple):
                 if manual:
-                    if messagebox.askyesno(APP_TITLE, f"تتوفر نسخة جديدة (1.0.{latest}).\n"
-                                                      f"نسختك الحالية: 1.0.{build}\n\nفتح صفحة التنزيل الآن؟"):
-                        webbrowser.open(RELEASES_PAGE)
+                    messagebox.showwarning(APP_TITLE, "تعذر التحقق من التحديثات أو تنزيلها.\n"
+                                                      "تأكد من الاتصال بالإنترنت ثم حاول مرة أخرى."
+                                           + (f"\n\n{res}" if isinstance(res, ValueError) else ""))
+                return
+            info, path = res
+            latest = info["build"] if info else None
+            if path:
+                self.update_ready = (latest, path)
+                self.show_update_label(f"✅ التحديث 1.0.{latest} جاهز — اضغط لإعادة التشغيل والتحديث، "
+                                       "أو يُثبَّت عند إغلاق البرنامج")
+                if manual:
+                    self.ask_apply_update()
+            elif isinstance(latest, int) and build is not None and latest > build:
+                # غير مثبّت بملف التثبيت (نسخة قديمة أو مجلد منسوخ): التنزيل من صفحة الإصدارات
+                self.show_update_label(f"🆕 تتوفر نسخة جديدة 1.0.{latest} — اضغط للتنزيل")
+                if manual and messagebox.askyesno(APP_TITLE, f"تتوفر نسخة جديدة (1.0.{latest}).\n"
+                                                             f"نسختك الحالية: 1.0.{build}\n\nفتح صفحة التنزيل الآن؟"):
+                    webbrowser.open(RELEASES_PAGE)
             elif manual:
-                if isinstance(latest, int):
-                    messagebox.showinfo(APP_TITLE, "لديك أحدث نسخة." if build is not None else
-                                        f"أحدث نسخة منشورة: 1.0.{latest}\n(أنت تشغّل البرنامج من الملف المصدري)")
-                else:
-                    messagebox.showwarning(APP_TITLE, "تعذر الاتصال بالإنترنت للتحقق من التحديثات.")
+                messagebox.showinfo(APP_TITLE, "لديك أحدث نسخة." if build is not None else
+                                    f"أحدث نسخة منشورة: 1.0.{latest}\n(أنت تشغّل البرنامج من الملف المصدري)")
 
         poll()
+
+    def show_update_label(self, text):
+        self.update_text = text
+        self.lbl_update.configure(text=text)
+        if not self.lbl_update.winfo_ismapped():
+            self.lbl_update.pack(side="left", padx=px(10), before=self.lbl_toast)
+
+    def on_update_click(self):
+        if self.update_ready:
+            self.ask_apply_update()
+        else:
+            webbrowser.open(RELEASES_PAGE)
+
+    def ask_apply_update(self):
+        if messagebox.askyesno(APP_TITLE, f"التحديث 1.0.{self.update_ready[0]} جاهز.\n\n"
+                                          "يُغلق البرنامج ويُثبَّت التحديث، ثم يُفتح من جديد خلال ثوانٍ.\n"
+                                          "بياناتك لا تتأثر، وتُحفظ منها نسخة احتياطية قبل التثبيت.\n\n"
+                                          "التحديث الآن؟"):
+            self.apply_update(relaunch=True)
+
+    def apply_update(self, relaunch):
+        """يشغّل ملف التثبيت بصمت ثم يُغلق البرنامج؛ ينتظر ملف التثبيت حتى يُغلق قبل استبدال ملفاته."""
+        _build, path = self.update_ready
+        self.update_ready = None
+        try:
+            self.db.auto_backup()
+        except Exception:
+            pass
+        try:
+            flags = 0x00000008 | 0x00000200 if sys.platform.startswith("win") else 0   # DETACHED + NEW_GROUP
+            subprocess.Popen(update_command(path, relaunch), creationflags=flags, close_fds=True)
+        except OSError as ex:
+            if relaunch:
+                messagebox.showerror(APP_TITLE, f"تعذر تشغيل التحديث:\n{ex}")
+                return
+        try:
+            self.db.conn.close()
+        except Exception:
+            pass
+        self.destroy()
+
+    def on_close(self):
+        if self.update_ready and os.path.exists(self.update_ready[1]):
+            self.apply_update(relaunch=False)   # تثبيت صامت بعد الإغلاق، دون إعادة الفتح
+        else:
+            self.destroy()
 
     # ------------------------------------------------------------ معالج البدء
     def save_opening_rows(self, rows):
@@ -4053,12 +4123,15 @@ class ExpensesApp(tk.Tk):
         self.v_upd = tk.IntVar(value=1)
         ur = ttk.Frame(up, style="Inner.TFrame")
         ur.pack(fill="x")
-        ttk.Checkbutton(ur, text="التحقق من وجود نسخة جديدة عند التشغيل", variable=self.v_upd,
+        ttk.Checkbutton(ur, text="تنزيل التحديثات وتثبيتها تلقائياً", variable=self.v_upd,
                         style="Card.TCheckbutton", command=self.toggle_updates).pack(side="right")
         ttk.Button(ur, text="تحقق الآن", style="Small.TButton",
                    command=lambda: self.check_updates(manual=True)).pack(side="left")
         ttk.Button(ur, text="معالج البدء", style="Small.TButton",
                    command=self.first_run).pack(side="left", padx=(0, px(6)))
+        ttk.Label(up, text="يُنزَّل التحديث في الخلفية ويُتحقَّق من سلامته، ثم يُثبَّت عند إغلاق البرنامج أو بالضغط على "
+                           "إشعاره في أعلى النافذة. بياناتك لا تتأثر، وتُحفظ منها نسخة احتياطية قبل كل تحديث.",
+                  style="Muted.TLabel", anchor="e", justify="right", wraplength=wrap).pack(fill="x", pady=(px(4), 0))
         self.lbl_ver = ttk.Label(up, style="Muted.TLabel", anchor="e")
         self.lbl_ver.pack(fill="x", pady=(px(4), 0))
 
@@ -4239,6 +4312,8 @@ class ExpensesApp(tk.Tk):
 
     def toggle_updates(self):
         self.db.set_setting("update_check", "1" if self.v_upd.get() else "0")
+        self.toast("التحديث التلقائي مفعّل" if self.v_upd.get() else
+                   "أُوقف التحديث التلقائي — يمكنك التحقق يدوياً بزر «تحقق الآن»")
 
     # ------------------------------------------------------------ الزكاة والصدقة (الحساب نفسه في نسخة الهاتف)
     def build_zakat_tab(self, t):
@@ -4817,8 +4892,20 @@ class ExpensesApp(tk.Tk):
         messagebox.showinfo(APP_TITLE, f"تم الحفظ:\n{path}")
 
 
+def app_mutex():
+    """علامة «البرنامج مفتوح» يقرؤها ملف التثبيت فينتظر إغلاقه قبل استبدال الملفات."""
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        import ctypes
+        return ctypes.windll.kernel32.CreateMutexW(None, False, APP_MUTEX)
+    except Exception:
+        return None
+
+
 def main():
     enable_high_dpi()
+    _mutex = app_mutex()  # noqa: F841 — يبقى حتى يُغلق البرنامج
     db_path = sys.argv[1] if len(sys.argv) > 1 else DB_PATH
     app = ExpensesApp(Database(db_path))
     if not app.closed:

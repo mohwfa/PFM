@@ -57,3 +57,25 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; التحديث التلقائي من داخل البرنامج: تثبيت صامت ثم إعادة فتحه إن طُلب ذلك بـ /RELAUNCH=1
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: ShouldRelaunch
+
+[Code]
+function ShouldRelaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;
+
+{ في التحديث الصامت: ننتظر حتى يُغلق البرنامج نفسه (حتى 30 ثانية) قبل استبدال ملفاته }
+function InitializeSetup: Boolean;
+var
+  I: Integer;
+begin
+  I := 0;
+  while WizardSilent and CheckForMutexes('PersonalFinanceAppMutex') and (I < 60) do
+  begin
+    Sleep(500);
+    I := I + 1;
+  end;
+  Result := True;
+end;

@@ -1,9 +1,8 @@
 # يبني نسخة سطح المكتب تلقائياً على ويندوز عند كل تحديث، وينشر في صفحة Releases:
-#   - PFM-Setup.exe        ملف تثبيت (اختصارات في قائمة ابدأ وسطح المكتب، وإلغاء تثبيت من إعدادات ويندوز)
-#   - PersonalFinance.exe  نسخة محمولة تعمل دون تثبيت
-# روابط تنزيل ثابتة (تعطي أحدث إصدار دائماً):
+#   - PFM-Setup.exe  ملف التثبيت (اختصارات في قائمة ابدأ وسطح المكتب، وإلغاء تثبيت من إعدادات ويندوز)
+# رابط تنزيل ثابت (يعطي أحدث إصدار دائماً):
 #   https://github.com/mohwfa/PFM/releases/latest/download/PFM-Setup.exe
-#   https://github.com/mohwfa/PFM/releases/latest/download/PersonalFinance.exe
+# والبرنامج المثبّت يحدّث نفسه من هذا الإصدار تلقائياً (يتحقق من بصمة SHA-256 التي ينشرها GitHub للملف).
 # ويحذف الإصدارات القديمة تلقائياً، فيبقى آخر 3 إصدارات فقط.
 name: بناء نسخة سطح المكتب
 
@@ -49,13 +48,7 @@ jobs:
           # رقم البناء يُضمَّن في البرنامج ليعرف إن كانت هناك نسخة أحدث
           Set-Content -Path version.txt -Value "${{ github.run_number }}" -NoNewline -Encoding ascii
 
-      - name: بناء النسخة المحمولة (ملف واحد)
-        run: >
-          python -m PyInstaller --noconfirm --windowed --onefile --name PersonalFinance
-          --icon app.ico --add-data "app.ico;." --add-data "app.png;." --add-data "version.txt;."
-          --distpath dist/portable --workpath build/portable expenses.py
-
-      - name: بناء نسخة التثبيت (مجلد)
+      - name: بناء البرنامج (مجلد)
         run: >
           python -m PyInstaller --noconfirm --windowed --onedir --name PersonalFinance
           --icon app.ico --add-data "app.ico;." --add-data "app.png;." --add-data "version.txt;."
@@ -63,7 +56,6 @@ jobs:
 
       - name: اختبار تشغيل البرنامج (يجب أن تظهر نافذته)
         run: |
-          # النسخة المحمولة تفتح نافذتها من عملية فرعية، لذلك نبحث في كل عمليات PersonalFinance
           function Test-Launch($exe) {
             Start-Process -FilePath $exe | Out-Null
             $title = ""; $alive = $false
@@ -81,7 +73,6 @@ jobs:
             else { throw "البرنامج أُغلق فور تشغيله: $exe" }
           }
           Test-Launch (Resolve-Path dist/app/PersonalFinance/PersonalFinance.exe)
-          Test-Launch (Resolve-Path dist/portable/PersonalFinance.exe)
 
       - name: تجهيز Inno Setup والترجمة العربية
         run: |
@@ -109,17 +100,69 @@ jobs:
           } else { & $env:ISCC @isccArgs }
           if ($LASTEXITCODE -ne 0) { throw "فشل بناء ملف التثبيت" }
 
-      - name: اختبار التثبيت وإلغاء التثبيت
+      - name: اختبار التثبيت والتحديث التلقائي وإلغاء التثبيت
         run: |
           $setup = Resolve-Path dist/PFM-Setup.exe
           Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER" -Wait
-          $installed = Join-Path $env:LOCALAPPDATA "Programs\PersonalFinance\PersonalFinance.exe"
+          $dir = Join-Path $env:LOCALAPPDATA "Programs\PersonalFinance"
+          $installed = Join-Path $dir "PersonalFinance.exe"
           if (-not (Test-Path $installed)) { throw "لم يُثبَّت البرنامج في $installed" }
           $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter *.lnk -Recurse | Where-Object Name -like "*المدير المالي*"
           if (-not $lnk) { throw "لم يُنشأ اختصار قائمة ابدأ" }
           "مثبت: $installed"
           "اختصارات: $($lnk.Name -join ', ')"
-          $uninst = Join-Path (Split-Path $installed) "unins000.exe"
+
+          # ---- التحديث التلقائي: نجعل النسخة المثبّتة «قديمة» (رقم 1)، ونقدّم لها إصداراً وهمياً محلياً
+          # بالملف نفسه وبصمته، فيجب أن تنزّله وتتحقق منه، ثم تُثبّته بصمت عند إغلاقها.
+          $ver = Get-ChildItem $dir -Recurse -Filter version.txt | Select-Object -First 1
+          if (-not $ver) { throw "لم يوجد version.txt في البرنامج المثبّت" }
+          Set-Content $ver.FullName "1" -NoNewline -Encoding ascii
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          $feed = Join-Path $env:RUNNER_TEMP "feed.json"
+          @{ tag_name = "desktop-${{ github.run_number }}"; assets = @(@{ name = "PFM-Setup.exe";
+             browser_download_url = ([Uri]$setup.Path).AbsoluteUri; digest = "sha256:$hash" }) } |
+            ConvertTo-Json -Depth 4 | Set-Content $feed -Encoding utf8
+          $env:PFM_UPDATE_FEED = ([Uri]$feed).AbsoluteUri
+          # بيانات مستخدم جاهزة حتى لا يظهر معالج البدء
+          python -c "import pfm_core as P; d = P.Database(P.DB_PATH); d.set_setting('onboarded', '1'); d.set_setting('zakat_reminder', '0'); d.conn.close()"
+          $updates = Join-Path $env:LOCALAPPDATA "PersonalFinance\updates"
+          $app = Start-Process $installed -PassThru
+          $ready = $null
+          for ($i = 0; $i -lt 90 -and -not $ready; $i++) {
+            Start-Sleep -Seconds 1
+            $ready = Get-ChildItem $updates -Filter "PFM-Setup-*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          if (-not $ready) { Stop-Process $app -Force; throw "لم يُنزّل البرنامج التحديث" }
+          if ((Get-FileHash $ready.FullName -Algorithm SHA256).Hash.ToLower() -ne $hash) { throw "ملف التحديث المنزّل لا يطابق البصمة" }
+          "نُزّل التحديث: $($ready.Name)"
+          Start-Sleep -Seconds 2
+          # إغلاق البرنامج كما يغلقه المستخدم (زر ×) فيبدأ التثبيت الصامت
+          $p = Get-Process -Id $app.Id
+          for ($i = 0; $i -lt 20 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Seconds 1; $p.Refresh() }
+          if (-not $p.CloseMainWindow()) { throw "تعذر إغلاق نافذة البرنامج" }
+          if (-not $p.WaitForExit(30000)) { throw "لم يُغلق البرنامج" }
+          $done = $false
+          for ($i = 0; $i -lt 120 -and -not $done; $i++) {
+            Start-Sleep -Seconds 1
+            $done = (Get-Content $ver.FullName -Raw).Trim() -eq "${{ github.run_number }}" -and -not (Get-Process -Name "PFM-Setup-*" -ErrorAction SilentlyContinue)
+          }
+          if (-not $done) { throw "لم يُثبَّت التحديث بعد الإغلاق (version.txt = $(Get-Content $ver.FullName -Raw))" }
+          "ثُبّت التحديث بعد الإغلاق: version.txt = ${{ github.run_number }}"
+          if (Get-Process -Name PersonalFinance -ErrorAction SilentlyContinue) { throw "أُعيد فتح البرنامج رغم أن التحديث كان عند الإغلاق" }
+          $backups = Get-ChildItem (Join-Path $env:USERPROFILE "expenses_backups") -Filter *.db -ErrorAction SilentlyContinue
+          if (-not $backups) { throw "لم تُحفظ نسخة احتياطية قبل التحديث" }
+          "نسخة احتياطية قبل التحديث: $($backups[0].Name)"
+
+          # ---- «حدّث الآن»: التثبيت الصامت مع RELAUNCH=1 يعيد فتح البرنامج
+          Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/RELAUNCH=1" -Wait
+          $back = $null
+          for ($i = 0; $i -lt 30 -and -not $back; $i++) { Start-Sleep -Seconds 1; $back = Get-Process -Name PersonalFinance -ErrorAction SilentlyContinue }
+          if (-not $back) { throw "لم يُفتح البرنامج بعد التحديث" }
+          "أُعيد فتح البرنامج بعد التحديث: OK"
+          $back | Stop-Process -Force
+          Start-Sleep -Seconds 2
+
+          $uninst = Join-Path $dir "unins000.exe"
           Start-Process $uninst -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
           # أداة الإلغاء تعيد تشغيل نفسها في الخلفية، فننتظر حتى يختفي البرنامج
           for ($i = 0; $i -lt 30 -and (Test-Path $installed); $i++) { Start-Sleep -Seconds 1 }
@@ -127,15 +170,16 @@ jobs:
           "إلغاء التثبيت: OK"
 
       - name: تجهيز ملفات الإصدار
+        if: github.ref == 'refs/heads/main'   # التشغيل اليدوي من فرع آخر يختبر فقط ولا ينشر
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
           Copy-Item dist/PFM-Setup.exe release/
-          Copy-Item dist/portable/PersonalFinance.exe release/
           # GitHub لا يقبل الأسماء العربية في ملفات الإصدارات
           Copy-Item "دليل_البدء_السريع.pdf" release/PFM-Quick-Start-Guide-AR.pdf
           Get-ChildItem release | ForEach-Object { "{0,-32} {1,8:N1} MB" -f $_.Name, ($_.Length / 1MB) }
 
       - name: نشر الإصدار
+        if: github.ref == 'refs/heads/main'   # التشغيل اليدوي من فرع آخر يختبر فقط ولا ينشر
         uses: softprops/action-gh-release@v2
         with:
           tag_name: desktop-${{ github.run_number }}
@@ -143,26 +187,22 @@ jobs:
           make_latest: true
           files: |
             desktop/release/PFM-Setup.exe
-            desktop/release/PersonalFinance.exe
             desktop/release/PFM-Quick-Start-Guide-AR.pdf
           body: |
             ## المدير المالي الشخصي — نسخة سطح المكتب ${{ env.APP_VERSION }}
 
-            **اختر أحد الملفين من القائمة أدناه:**
+            **نزّل `PFM-Setup.exe` من القائمة أدناه وشغّله.** يثبّت البرنامج وينشئ اختصاراً في قائمة ابدأ وعلى سطح المكتب، ويمكن إلغاء تثبيته من إعدادات ويندوز. لا يحتاج صلاحيات المدير.
 
-            | الملف | متى تختاره |
-            |---|---|
-            | **`PFM-Setup.exe`** | **ملف تثبيت (موصى به).** يثبّت البرنامج وينشئ اختصاراً في قائمة ابدأ وعلى سطح المكتب، ويمكن إلغاء تثبيته من إعدادات ويندوز. لا يحتاج صلاحيات المدير. |
-            | `PersonalFinance.exe` | **نسخة محمولة.** تعمل مباشرة دون تثبيت، ويمكن تشغيلها من فلاشة. |
-
+            - **يحدّث نفسه تلقائياً:** ينزّل البرنامج المثبّت كل إصدار جديد في الخلفية، ويتحقق من سلامته، ثم يثبّته عند إغلاقه أو بالضغط على إشعار التحديث.
             - يعمل على **ويندوز 10 و11** (64 بت) دون تثبيت Python أو أي برنامج آخر.
-            - عند أول تشغيل قد تظهر رسالة «Windows protected your PC»: اضغط **More info** ثم **Run anyway**، لأن البرنامج غير موقّع رقمياً.
-            - **بياناتك لا تتأثر** بالتحديث أو بإلغاء التثبيت أو بالتبديل بين النسختين، لأنها محفوظة خارج البرنامج.
+            - عند أول تثبيت قد تظهر رسالة «Windows protected your PC»: اضغط **More info** ثم **Run anyway**، لأن البرنامج غير موقّع رقمياً.
+            - **بياناتك لا تتأثر** بالتحديث أو بإلغاء التثبيت، لأنها محفوظة خارج البرنامج.
             - دليل البدء السريع (بالعربية): `PFM-Quick-Start-Guide-AR.pdf`.
 
             **نسخة الهاتف:** https://mohwfa.github.io/PFM/
 
       - name: حذف الإصدارات القديمة (يبقى آخر 3)
+        if: github.ref == 'refs/heads/main'   # التشغيل اليدوي من فرع آخر يختبر فقط ولا ينشر
         env:
           GH_TOKEN: ${{ github.token }}
           KEEP: 3

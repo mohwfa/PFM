@@ -227,11 +227,93 @@ def build_from_tag(tag):
     return int(m.group(1)) if m else None
 
 
-def fetch_latest_build(timeout=8):
-    req = urllib.request.Request(RELEASES_API, headers={"Accept": "application/vnd.github+json",
-                                                        "User-Agent": "PFM-desktop"})
+# التحديث التلقائي: ينزّل البرنامج ملف التثبيت من آخر إصدار، ويتحقق من بصمته (SHA-256 التي ينشرها GitHub
+# لكل ملف)، ثم يثبّته بصمت عند الإغلاق أو بزر «حدّث الآن». PFM_UPDATE_FEED لاختبار التحديث في البناء التلقائي.
+UPDATE_ASSET = "PFM-Setup.exe"
+APP_MUTEX = "PersonalFinanceAppMutex"   # يعرف به ملف التثبيت أن البرنامج ما زال مفتوحاً
+
+
+def update_feed_url():
+    return os.environ.get("PFM_UPDATE_FEED") or RELEASES_API
+
+
+def parse_release(data):
+    """من بيانات الإصدار: {build, url, sha256} لملف التثبيت، أو None إن لم يكن إصدار كمبيوتر صالحاً."""
+    tag = data.get("tag_name") or ""
+    if not tag.startswith("desktop-"):
+        return None
+    asset = next((a for a in data.get("assets") or [] if a.get("name") == UPDATE_ASSET), None)
+    digest = (asset or {}).get("digest") or ""
+    if not asset or not digest.startswith("sha256:") or not asset.get("browser_download_url"):
+        return None
+    return dict(build=build_from_tag(tag), url=asset["browser_download_url"], sha256=digest[7:].lower())
+
+
+def fetch_latest_release(timeout=8):
+    req = urllib.request.Request(update_feed_url(), headers={"Accept": "application/vnd.github+json",
+                                                             "User-Agent": "PFM-desktop"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return build_from_tag(json.load(r).get("tag_name"))
+        return parse_release(json.load(r))
+
+
+def fetch_latest_build(timeout=8):
+    info = fetch_latest_release(timeout)
+    return info["build"] if info else None
+
+
+def installed_dir():
+    """مجلد البرنامج إن كان مثبّتاً بملف التثبيت (بجانبه أداة إلغاء التثبيت)، وإلا None."""
+    if not getattr(sys, "frozen", False):
+        return None
+    folder = os.path.dirname(sys.executable)
+    return folder if os.path.exists(os.path.join(folder, "unins000.exe")) else None
+
+
+def updates_dir():
+    base = os.environ.get("LOCALAPPDATA") or os.path.dirname(DB_PATH)
+    return os.path.join(base, "PersonalFinance", "updates")
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download_update(info, folder=None, timeout=60):
+    """ينزّل ملف التثبيت ويتحقق من بصمته، ويعيد مساره. لا يُبقي إلا ملفاً سليماً واحداً."""
+    folder = folder or updates_dir()
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"PFM-Setup-{info['build']}.exe")
+    for name in os.listdir(folder):   # ملفات تحديثات أقدم أو تنزيل لم يكتمل
+        old = os.path.join(folder, name)
+        if old != path and os.path.isfile(old):
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+    if os.path.exists(path) and file_sha256(path) == info["sha256"]:
+        return path
+    part = path + ".part"
+    req = urllib.request.Request(info["url"], headers={"User-Agent": "PFM-desktop"})
+    with urllib.request.urlopen(req, timeout=timeout) as r, open(part, "wb") as f:
+        while True:
+            chunk = r.read(1 << 16)
+            if not chunk:
+                break
+            f.write(chunk)
+    if file_sha256(part) != info["sha256"]:
+        os.remove(part)
+        raise ValueError("ملف التحديث لا يطابق بصمته المنشورة، فلم يُستخدم.")
+    os.replace(part, path)
+    return path
+
+
+def update_command(path, relaunch):
+    """أمر التثبيت الصامت؛ RELAUNCH=1 يعيد فتح البرنامج بعده."""
+    return [path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", f"/RELAUNCH={1 if relaunch else 0}"]
 
 
 def month_compare(sum_fn, today):
