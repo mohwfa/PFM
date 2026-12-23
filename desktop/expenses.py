@@ -698,6 +698,7 @@ class ExpensesApp(tk.Tk):
         ("proj", "🏗", "المشاريع", None),
         (None, None, "الأموال", None),
         ("wealth", "💼", "أموالي", None),
+        ("zakat", "🤲", "الزكاة والصدقة", None),
     ]
 
     def build_ui(self, select="home"):
@@ -748,6 +749,7 @@ class ExpensesApp(tk.Tk):
             ("rec", self.build_recurring_tab, self.refresh_recurring),
             ("proj", self.build_projects_tab, self.refresh_projects),
             ("wealth", self.build_wealth_tab, self.refresh_wealth),
+            ("zakat", self.build_zakat_tab, self.refresh_zakat),
             ("set", self.build_settings_tab, self.refresh_settings),
         ):
             f = ttk.Frame(self.nb, padding=(px(4), px(4)))
@@ -850,11 +852,11 @@ class ExpensesApp(tk.Tk):
         elif k == "e":
             getter = {"exp": self.data_expenses, "inc": self.data_income, "month": self.data_monthly,
                       "rep": lambda: self.report_data, "proj": self.data_project,
-                      "wealth": self.data_wealth}.get(self.current_page())
+                      "wealth": self.data_wealth, "zakat": self.data_zakat}.get(self.current_page())
             if getter:
                 self.export("xlsx", getter)
             else:
-                self.toast("التصدير متاح في صفحات المصروفات والدخل والتقارير والملخص والمشاريع وأموالي")
+                self.toast("التصدير متاح في صفحات المصروفات والدخل والتقارير والملخص والمشاريع وأموالي والزكاة")
         elif k.isdigit():
             keys = [n[0] for n in self.NAV if n[0]] + ["set"]
             i = 9 if k == "0" else int(k) - 1
@@ -1664,8 +1666,14 @@ class ExpensesApp(tk.Tk):
         ne.pack(side="right", fill="x", expand=True, padx=(px(12), 0))
         for w in (df.entry, self.e_iamount, self.cb_isource, ne):
             w.bind("<Return>", lambda e: self.save_income())
-        ttk.Label(form, text="أمثلة على المصادر: راتب، عمل حر، مكافأة، إيجار، أرباح",
-                  style="Muted.TLabel", anchor="e").pack(fill="x", pady=(px(6), 0))
+        r2 = ttk.Frame(form, style="Inner.TFrame")
+        r2.pack(fill="x", pady=(px(6), 0))
+        self.v_izk = tk.StringVar(value=INCOME_ZAKAT_KINDS["new"])
+        ttk.Combobox(r2, textvariable=self.v_izk, state="readonly", width=34, justify="right",
+                     values=list(INCOME_ZAKAT_KINDS.values())).pack(side="left")
+        ttk.Label(r2, text="للزكاة:", style="Card.TLabel").pack(side="left", padx=(0, px(5)))
+        ttk.Label(r2, text="أمثلة على المصادر: راتب، عمل حر، مكافأة، إيجار، أرباح",
+                  style="Muted.TLabel", anchor="e").pack(side="right")
 
         flt = ttk.Frame(t, padding=(0, px(12), 0, px(8)))
         flt.pack(fill="x")
@@ -1713,10 +1721,13 @@ class ExpensesApp(tk.Tk):
         if not source:
             return messagebox.showerror(APP_TITLE, "اكتب مصدر الدخل (مثال: راتب).")
         acc = self.acc_map.get(self.v_iacc.get())
+        zk = next((k for k, v in INCOME_ZAKAT_KINDS.items() if v == self.v_izk.get()), "new")
         if self.editing_inc:
             self.db.update_income(self.editing_inc, d.isoformat(), amount, source, self.v_inote.get().strip(), acc)
+            iid = self.editing_inc
         else:
-            self.db.add_income(d.isoformat(), amount, source, self.v_inote.get().strip(), acc=acc)
+            iid = self.db.add_income(d.isoformat(), amount, source, self.v_inote.get().strip(), acc=acc)
+        self.db.set_zakat_fields("income", iid, zakat_kind=zk)
         self.clear_income_form(keep=True)
         self.refresh_income()
 
@@ -1726,6 +1737,7 @@ class ExpensesApp(tk.Tk):
             self.v_idate.set(date.today().isoformat())
         self.v_iamount.set("")
         self.v_inote.set("")
+        self.v_izk.set(INCOME_ZAKAT_KINDS["new"])
         self.btn_isave.configure(text="إضافة")
         self.btn_icancel.pack_forget()
 
@@ -1741,6 +1753,7 @@ class ExpensesApp(tk.Tk):
         self.v_inote.set(r[4] or "")
         if r[7]:
             self.v_iacc.set(r[7])
+        self.v_izk.set(INCOME_ZAKAT_KINDS.get(self.db.zakat_fields("income", r[0])[0], INCOME_ZAKAT_KINDS["new"]))
         self.btn_isave.configure(text="حفظ التعديل")
         self.btn_icancel.pack(side="left", padx=px(6), after=self.btn_isave)
 
@@ -2861,6 +2874,7 @@ class ExpensesApp(tk.Tk):
         right, left = self.two_columns(t, "الحسابات وأرصدتها", "التحويل بين الحسابات وكشف الحساب")
         self.v_aname, self.v_akind = tk.StringVar(), tk.StringVar(value=ACCOUNT_KINDS["cash"])
         self.v_aopen, self.v_adate = tk.StringVar(value="0"), tk.StringVar(value=date.today().isoformat())
+        self.v_aheld = tk.StringVar()
         f = ttk.Frame(right, style="Inner.TFrame")
         f.pack(side="bottom", fill="x", pady=(px(10), 0))
         r1 = self.row(f)
@@ -2874,8 +2888,11 @@ class ExpensesApp(tk.Tk):
         ttk.Entry(r2, textvariable=self.v_aopen, width=11, justify="center").pack(side="right")
         lbl(r2, "بتاريخ")
         date_field(r2, self.v_adate).pack(side="right")
+        lbl(r2, "أملكه منذ")
+        date_field(r2, self.v_aheld).pack(side="right")
         ttk.Label(f, text="الرصيد الافتتاحي هو ما كان في الحساب في ذلك التاريخ، وتُحتسب بعده كل العمليات "
-                          "المسجلة على الحساب من ذلك التاريخ فصاعداً.", style="Muted.TLabel", anchor="e",
+                          "المسجلة على الحساب من ذلك التاريخ فصاعداً. «أملكه منذ» للزكاة: تاريخ تقريبي "
+                          "لتملّك هذا الرصيد، ويُترك فارغاً إن لم يكن له رصيد.", style="Muted.TLabel", anchor="e",
                   justify="right", wraplength=px(520)).pack(fill="x", pady=(px(6), 0))
         r3 = self.row(f, pady=(px(8), 0))
         ttk.Button(r3, text="حذف", style="Danger.TButton", command=self.delete_account).pack(side="left")
@@ -2938,6 +2955,7 @@ class ExpensesApp(tk.Tk):
         self.v_akind.set(ACCOUNT_KINDS.get(kind, kind))
         self.v_aopen.set(f"{opening:g}")
         self.v_adate.set(odate)
+        self.v_aheld.set(self.db.zakat_fields("accounts", aid)[0] or "")
         self.show_statement()
 
     def show_statement(self):
@@ -2974,6 +2992,17 @@ class ExpensesApp(tk.Tk):
             messagebox.showerror(APP_TITLE, "صيغة تاريخ الرصيد الافتتاحي غير صحيحة.")
             return None
         kind = next((k for k, v in ACCOUNT_KINDS.items() if v == self.v_akind.get()), "other")
+        held = self.v_aheld.get().strip()
+        if held:
+            hd = parse_date(held)
+            if not hd:
+                messagebox.showerror(APP_TITLE, "صيغة تاريخ «أملكه منذ» غير صحيحة.")
+                return None
+            if hd > d:
+                messagebox.showerror(APP_TITLE, "تاريخ «أملكه منذ» لا يكون بعد تاريخ الرصيد الافتتاحي.")
+                return None
+            held = hd.isoformat()
+        self.acc_held = held or None
         return name, kind, opening, d.isoformat()
 
     def add_account(self):
@@ -2985,6 +3014,7 @@ class ExpensesApp(tk.Tk):
         except sqlite3.IntegrityError:
             return messagebox.showerror(APP_TITLE, "يوجد حساب بهذا الاسم.")
         self.sel_acc = self.db.conn.execute("SELECT id FROM accounts WHERE name=?", (f[0],)).fetchone()[0]
+        self.db.set_zakat_fields("accounts", self.sel_acc, held_since=self.acc_held)
         self.refresh_wealth()
         self.toast("تمت إضافة الحساب")
 
@@ -2998,6 +3028,7 @@ class ExpensesApp(tk.Tk):
             self.db.update_account(self.sel_acc, *f)
         except sqlite3.IntegrityError:
             return messagebox.showerror(APP_TITLE, "يوجد حساب آخر بهذا الاسم.")
+        self.db.set_zakat_fields("accounts", self.sel_acc, held_since=self.acc_held)
         self.refresh_wealth()
         self.toast("تم حفظ الحساب")
 
@@ -3057,6 +3088,15 @@ class ExpensesApp(tk.Tk):
         lbl(r1, "الوحدة")
         self.cb_aunit2 = ttk.Combobox(r1, textvariable=self.v_aunit2, width=13, justify="right")
         self.cb_aunit2.pack(side="right")
+        # حقول الزكاة: الغرض، والعيار أو النقاء، وطريقة التملك (تظهر بحسب نوع الأصل)
+        self.v_azp, self.v_azk, self.v_aza = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        rz = self.row(f, pady=(px(8), 0))
+        self.zk_asset_widgets = {}
+        for key, text, var, w in (("purpose", "الغرض", self.v_azp, 20), ("purity", "العيار", self.v_azk, 9),
+                                  ("acquired", "التملك", self.v_aza, 7)):
+            lab = ttk.Label(rz, text=text, style="Card.TLabel")
+            cb = ttk.Combobox(rz, textvariable=var, state="readonly", width=w, justify="right")
+            self.zk_asset_widgets[key] = (lab, cb)
         r2 = self.row(f, pady=(px(8), 0))
         ttk.Button(r2, text="حذف", style="Danger.TButton", command=self.delete_asset).pack(side="left")
         ttk.Button(r2, text="حفظ التعديل", command=self.save_asset).pack(side="left", padx=px(6))
@@ -3123,6 +3163,43 @@ class ExpensesApp(tk.Tk):
         self.cb_aunit2["values"] = units
         if self.v_aunit2.get() not in units:
             self.v_aunit2.set(units[0])
+        self.zk_asset_layout()
+
+    def zk_choices(self, kind):
+        """خيارات حقول الزكاة لنوع الأصل: {الحقل: [(القيمة، النص)]}"""
+        out = {}
+        if zakat_needs_purpose(kind):
+            out["purpose"] = [(k, l) for k, l, _ in ZAKAT_PURPOSES[kind]]
+        if zakat_needs_purity(kind):
+            out["purity"] = [(k, f"عيار {k}") for k in GOLD_KARATS] if kind == "ذهب" else [(k, f"{k}‰") for k in SILVER_PURITY]
+        if zakat_needs_acquired(kind):
+            out["acquired"] = list(ZAKAT_ACQUIRED)
+        return out
+
+    def zk_asset_layout(self):
+        ch = self.zk_choices(self.v_akind2.get())
+        self.zk_asset_widgets["purity"][0].configure(text="العيار" if self.v_akind2.get() == "ذهب" else "النقاء")
+        first = True
+        for key, (lab, cb) in self.zk_asset_widgets.items():
+            lab.pack_forget()
+            cb.pack_forget()
+            if key in ch:
+                cb["values"] = ["—"] + [l for _, l in ch[key]]
+                lab.pack(side="right", padx=(px(5), 0 if first else px(14)))
+                cb.pack(side="right")
+                first = False
+
+    def zk_asset_values(self, kind):
+        """قيم حقول الزكاة المختارة في النموذج: (الغرض، العيار، التملك)"""
+        ch, out = self.zk_choices(kind), []
+        for key, var in (("purpose", self.v_azp), ("purity", self.v_azk), ("acquired", self.v_aza)):
+            out.append(next((k for k, l in ch.get(key, []) if l == var.get()), None))
+        return out
+
+    def zk_asset_show(self, kind, values):
+        ch = self.zk_choices(kind)
+        for key, var, v in zip(("purpose", "purity", "acquired"), (self.v_azp, self.v_azk, self.v_aza), values):
+            var.set(next((l for k, l in ch.get(key, []) if k == v or (key == "purity" and v and k == int(v))), "—"))
 
     def current_asset(self):
         return self.asset_rows.get(self.sel_asset) if self.sel_asset else None
@@ -3215,6 +3292,7 @@ class ExpensesApp(tk.Tk):
             self.v_akind2.set(kind)
             self.on_asset_kind_change()
         self.v_aunit2.set(unit)
+        self.zk_asset_show(kind, self.db.zakat_fields("assets", aid))
         self.show_asset()
 
     def show_asset(self):
@@ -3243,7 +3321,8 @@ class ExpensesApp(tk.Tk):
         self.lbl_ainfo.configure(
             text=f"الكمية: {h['qty']:g} {unit}   •   سعر الشراء (المتوسط): "
                  f"{fmt(h['avg']) + ' / ' + unit if h['qty'] else '—'}   •   السعر الحالي: {price}"
-                 + (f"\nربح محقق من عمليات بيع سابقة: {fmt(h['realized'])}" if h["realized"] else ""))
+                 + (f"\nربح محقق من عمليات بيع سابقة: {fmt(h['realized'])}" if h["realized"] else "")
+                 + f"\nالزكاة: {self.zk_asset_reason(aid, kind, unit)}")
         self.sa_cost.configure(text=fmt(h["cost"]))
         self.sa_value.configure(text=fmt(h["value"]))
         g = h["unrealized"]
@@ -3258,12 +3337,26 @@ class ExpensesApp(tk.Tk):
         self.ast_chart.show(hist, h["avg"] if h["qty"] else None, f"تطور سعر {name} ({unit})")
         self.on_op_change()
 
+    def zk_asset_reason(self, aid, kind, unit):
+        purpose, purity, acquired = self.db.zakat_fields("assets", aid)
+        a = {"kind": kind, "unit": unit, "purpose": purpose, "purity": purity, "acquired": acquired}
+        c = zakat_classify(a)
+        missing = [t for need, t in ((zakat_needs_purpose(kind) and not purpose, "الغرض"),
+                                     (zakat_needs_purity(kind) and not purity and purpose != "wear_f", "العيار"),
+                                     (zakat_needs_acquired(kind) and not acquired, "طريقة التملك")) if need]
+        return f"حدّد {' و'.join(missing)} من النموذج في الجهة اليمنى" if missing else c["reason"]
+
     def asset_form(self):
         kind, unit = self.v_akind2.get(), self.v_aunit2.get().strip()
         if not unit:
             messagebox.showerror(APP_TITLE, "اختر وحدة الأصل.")
             return None
-        return asset_display_name(kind, unit), kind, unit, ""
+        purpose, purity, acquired = self.zk_asset_values(kind)
+        self.asset_zk = dict(zakat_purpose=purpose, purity=purity, acquired=acquired)
+        # مثل الهاتف: العيار والغرض في الاسم، فيمكن أن يكون لك ذهب للادخار وحلي للبس معاً
+        p = next((l for k, l, _ in ZAKAT_PURPOSES.get(kind, []) if k == purpose), None)
+        pur = (f" عيار {purity}" if kind == "ذهب" else f" {purity}‰") if purity else ""
+        return asset_display_name(kind, unit) + pur + (f" — {p}" if p else ""), kind, unit, ""
 
     def add_asset(self):
         f = self.asset_form()
@@ -3271,6 +3364,7 @@ class ExpensesApp(tk.Tk):
             return
         try:
             self.sel_asset = self.db.add_asset(*f)
+            self.db.set_zakat_fields("assets", self.sel_asset, **self.asset_zk)
         except sqlite3.IntegrityError:
             self.sel_asset = self.db.conn.execute("SELECT id FROM assets WHERE name=?", (f[0],)).fetchone()[0]
             self.refresh_wealth()
@@ -3285,11 +3379,16 @@ class ExpensesApp(tk.Tk):
         f = self.asset_form()
         if not f:
             return
+        old = self.asset_rows[self.sel_asset]
+        if (old[2], old[3]) == (f[1], f[2]):   # النوع والوحدة كما هما: يبقى الاسم، وتُحفظ حقول الزكاة
+            f = (old[1],) + f[1:]
         try:
             self.db.update_asset(self.sel_asset, *f)
         except sqlite3.IntegrityError:
-            return messagebox.showerror(APP_TITLE, "يوجد أصل آخر بالنوع والوحدة نفسيهما.")
+            return messagebox.showerror(APP_TITLE, "يوجد أصل آخر بالاسم نفسه.")
+        self.db.set_zakat_fields("assets", self.sel_asset, **self.asset_zk)
         self.refresh_wealth()
+        self.toast("تم حفظ الأصل")
 
     def delete_asset(self):
         if not self.sel_asset:
@@ -3447,9 +3546,20 @@ class ExpensesApp(tk.Tk):
         self.lbl_lequiv.pack(side="right", padx=(px(6), 0))
         for v in (self.v_lamount, self.v_lrate):
             v.trace_add("write", lambda *a: self.show_loan_equiv())
-        r3 = self.row(f, pady=(px(8), 0))
+        self.row_ldue = r3 = self.row(f, pady=(px(8), 0))
         lbl(r3, "الاستحقاق (اختياري)", first=True)
         date_field(r3, self.v_ldue).pack(side="right")
+        # للزكاة (الديون التي لي فقط): نوعه، ورجاء سداده، وقيمة المؤجل لو بيع اليوم
+        self.v_lzk, self.v_lzh, self.v_lzv = tk.StringVar(value="—"), tk.StringVar(value="—"), tk.StringVar()
+        self.row_lzk = rz = self.row(f, pady=(px(8), 0))
+        lbl(rz, "للزكاة", first=True)
+        ttk.Combobox(rz, textvariable=self.v_lzk, state="readonly", width=9, justify="right",
+                     values=["—"] + [l for _, l in ZAKAT_LOAN_KINDS]).pack(side="right")
+        ttk.Combobox(rz, textvariable=self.v_lzh, state="readonly", width=11, justify="right",
+                     values=["—"] + [l for _, l in ZAKAT_HOPE]).pack(side="right", padx=(0, px(6)))
+        lbl(rz, "قيمة المؤجل")
+        ttk.Entry(rz, textvariable=self.v_lzv, width=8, justify="right").pack(side="right")
+        self.v_ldir.trace_add("write", lambda *a: self.zk_loan_layout())
         rs = self.row(f, pady=(px(8), 0))
         lbl(rs, "من / إلى (حساب أو مدخرات)", first=True)
         self.cb_lsrc = ttk.Combobox(rs, textvariable=self.v_lacc, state="readonly", width=26, justify="right")
@@ -3459,6 +3569,7 @@ class ExpensesApp(tk.Tk):
         lbl(r4, "ملاحظة", first=True)
         ttk.Entry(r4, textvariable=self.v_lnote, justify="right").pack(side="right", fill="x", expand=True)
         r5 = self.row(f, pady=(px(8), 0))
+        self.zk_loan_layout()
         ttk.Button(r5, text="حذف", style="Danger.TButton", command=self.delete_loan).pack(side="left")
         ttk.Button(r5, text="حفظ التعديل", command=self.save_loan).pack(side="left", padx=px(6))
         ttk.Button(r5, text="إضافة", style="Accent.TButton", command=self.add_loan).pack(side="right")
@@ -3507,6 +3618,27 @@ class ExpensesApp(tk.Tk):
         ttk.Button(b, text="حذف الدفعة المحددة", style="Danger.TButton", command=self.delete_loan_payment).pack(side="left")
         fr2, self.tree_lpay = make_tree(left, ("التاريخ", "المبلغ", "من / إلى", "ملاحظة"), (95, 150, 120, 150), height=2)
         fr2.pack(fill="both", expand=True, pady=(px(8), 0))
+
+    def zk_loan_layout(self):
+        """حقول الزكاة تظهر للديون التي لي فقط."""
+        if not hasattr(self, "row_lzk"):
+            return
+        if LOAN_DIR_VALUES.get(self.v_ldir.get()) == "lent":
+            if not self.row_lzk.winfo_ismapped():
+                self.row_lzk.pack(fill="x", pady=(px(8), 0), after=self.row_ldue)
+        else:
+            self.row_lzk.pack_forget()
+
+    def zk_loan_values(self):
+        kind = next((k for k, l in ZAKAT_LOAN_KINDS if l == self.v_lzk.get()), None)
+        hope = next((k for k, l in ZAKAT_HOPE if l == self.v_lzh.get()), None)
+        v = self.v_lzv.get().strip()
+        try:
+            value = parse_amount(v) if v else None
+        except ValueError:
+            messagebox.showerror(APP_TITLE, "أدخل رقماً صحيحاً لقيمة الدين لو بيع اليوم، أو اتركها فارغة.")
+            return None
+        return dict(zakat_kind=kind, zakat_hope=hope, zakat_value=value)
 
     # ---- العملة ومصدر المبلغ
     def loan_sources(self, currency):
@@ -3606,6 +3738,10 @@ class ExpensesApp(tk.Tk):
         if src in self.lsrc_map:
             self.v_lacc.set(src)
         self.v_lnote.set(l[7] or "")
+        zk, zh, zv = self.db.zakat_fields("loans", l[0])
+        self.v_lzk.set(dict(ZAKAT_LOAN_KINDS).get(zk, "—"))
+        self.v_lzh.set(dict(ZAKAT_HOPE).get(zh, "—"))
+        self.v_lzv.set(f"{zv:g}" if zv is not None else "")
         self.show_loan()
         if src in self.psrc_map:
             self.v_pacc.set(src)
@@ -3645,6 +3781,12 @@ class ExpensesApp(tk.Tk):
                 info += f"\nفرق سعر الصرف: {'ربح' if diff > 0 else 'خسارة'} {self.money(abs(diff))}"
                 if abs(fx["realized"]) > 0.005:
                     info += f" (منه {self.money(fx['realized'])} محقق من الدفعات)"
+        if lent:
+            zk, zh, _ = self.db.zakat_fields("loans", l[0])
+            info += "\nالزكاة: " + ("دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة" if zh == "bad" else
+                                    "دين تجارة مرجوّ: يُزكّى كل سنة" if zk == "trade" and zh == "good" else
+                                    "قرض حسن: لا زكاة فيه حتى يُقبض، ثم عن سنة واحدة" if zk == "qard" and zh == "good" else
+                                    "حدّد نوعه ورجاء سداده من النموذج في الجهة اليمنى")
         self.lbl_linfo.configure(text=info + (f"\n{l[7]}" if l[7] else ""))
         pct = l[8] / l[4] * 100 if l[4] else 0
         self.pb_loan.configure(value=min(pct, 100))
@@ -3707,9 +3849,11 @@ class ExpensesApp(tk.Tk):
 
     def add_loan(self):
         self.editing_loan = False
-        f = self.loan_form()
-        if f:
+        f, z = self.loan_form(), self.zk_loan_values()
+        if f and z is not None:
             self.sel_loan = self.db.add_loan(*f[:-1], **f[-1])
+            if f[0] == "lent":
+                self.db.set_zakat_fields("loans", self.sel_loan, **z)
             self.refresh_wealth()
             self.toast("تم تسجيل الدين")
 
@@ -3717,10 +3861,13 @@ class ExpensesApp(tk.Tk):
         if not self.sel_loan:
             return
         self.editing_loan = True
-        f = self.loan_form()
-        if f:
+        f, z = self.loan_form(), self.zk_loan_values()
+        if f and z is not None:
             self.db.update_loan(self.sel_loan, *f[:-1], **f[-1])
+            if f[0] == "lent":
+                self.db.set_zakat_fields("loans", self.sel_loan, **z)
             self.refresh_wealth()
+            self.toast("تم حفظ الدين")
 
     def delete_loan(self):
         if self.sel_loan and messagebox.askyesno(APP_TITLE, "حذف هذا الدين وكل دفعات سداده؟"):
@@ -4093,6 +4240,447 @@ class ExpensesApp(tk.Tk):
     def toggle_updates(self):
         self.db.set_setting("update_check", "1" if self.v_upd.get() else "0")
 
+    # ------------------------------------------------------------ الزكاة والصدقة (الحساب نفسه في نسخة الهاتف)
+    def build_zakat_tab(self, t):
+        top = ttk.Frame(t)
+        top.pack(fill="x", pady=(0, px(8)))
+        hero = tk.Frame(top, bg="#047857")
+        hero.pack(side="right", fill="both", expand=True)
+        hl = dict(bg="#047857", anchor="e", justify="right")
+        self.zk_h_date = tk.Label(hero, fg="#d1fae5", font=(FONT, 9), **hl)
+        self.zk_h_date.pack(fill="x", padx=px(18), pady=(px(12), 0))
+        self.zk_h_title = tk.Label(hero, fg="white", font=(FONT, 11, "bold"), **hl)
+        self.zk_h_title.pack(fill="x", padx=px(18))
+        self.zk_h_big = tk.Label(hero, fg="white", font=(FONT, 20, "bold"), **hl)
+        self.zk_h_big.pack(fill="x", padx=px(18))
+        self.zk_h_why = tk.Label(hero, fg="#d1fae5", font=(FONT, 10), wraplength=px(640), **hl)
+        self.zk_h_why.pack(fill="x", padx=px(18), pady=(0, px(12)))
+        btns = ttk.Frame(top)
+        btns.pack(side="left", fill="y", padx=(0, px(10)))
+        ttk.Button(btns, text="🧮  احسب / حدّث الأسعار", style="Accent.TButton", command=self.open_zakat_calc).pack(fill="x")
+        self.btn_zk_missing = ttk.Button(btns, text="أكمل المعلومات", command=self.open_zakat_missing)
+        self.btn_zk_record = ttk.Button(btns, text="🤲  سجّل إخراج الزكاة", style="Accent.TButton", command=self.record_zakat)
+        self.zk_btns = btns
+        self.zk_export = self.export_button(btns, self.data_zakat)
+        self.zk_export.pack(side="bottom", fill="x", pady=(px(6), 0))
+        self.lbl_zk_price = ttk.Label(t, style="MutedBg.TLabel", anchor="e", justify="right")
+        self.lbl_zk_price.pack(fill="x")
+        self.lbl_zk_notes = ttk.Label(t, style="MutedBg.TLabel", anchor="e", justify="right", foreground=C["warn"])
+        self.lbl_zk_notes.pack(fill="x")
+        ttk.Label(t, text=ZAKAT_DISCLAIMER, style="MutedBg.TLabel", anchor="center",
+                  font=(FONT, 10, "bold")).pack(side="bottom", fill="x", pady=(px(8), 0))
+
+        body = ttk.Frame(t)
+        body.pack(fill="both", expand=True, pady=(px(6), 0))
+        right, left = self.two_columns(body, "تفاصيل الحساب", "النصاب والوعاء")
+        self.lbl_zk_why = ttk.Label(right, text="✓ يدخل في الزكاة الآن    ✗ لا يدخل — اختر بنداً لترى سببه كاملاً",
+                                    style="Muted.TLabel", anchor="e", justify="right", wraplength=px(560))
+        self.lbl_zk_why.pack(side="bottom", fill="x", pady=(px(4), 0))
+        fr, self.tree_zk = make_tree(right, ("البند", "المبلغ", "السبب"), (190, 100, 330), height=8)
+        fr.pack(fill="both", expand=True)
+        self.tree_zk.bind("<<TreeviewSelect>>", self.on_zk_row)
+        fr, self.tree_zk_sum = make_tree(left, ("البند", "القيمة"), (300, 130), height=6)
+        fr.pack(fill="x")
+        hr = self.row(left, pady=(px(8), px(2)))
+        ttk.Label(hr, text="سجل الزكاة", style="Title.TLabel").pack(side="right")
+        ttk.Label(hr, text="انقر مرتين على السجل لتسجيل دفعة أو حذفه", style="Muted.TLabel").pack(side="left")
+        fr, self.tree_zk_rec = make_tree(left, ("الحول", "التاريخ", "الواجب", "المدفوع", "الباقي"),
+                                         (130, 90, 85, 85, 80), height=2)
+        fr.pack(fill="x")
+        ttk.Label(left, text="لم يكتمل حوله بعد", style="Title.TLabel", anchor="e").pack(fill="x", pady=(px(8), px(2)))
+        fr, self.tree_zk_up = make_tree(left, ("المال", "يكتمل", "القيمة"), (160, 190, 100), height=2)
+        fr.pack(fill="both", expand=True)
+        self.tree_zk_rec.bind("<Double-1>", lambda e: self.open_zakat_record_sel())
+        self.tree_zk_rec.bind("<Return>", lambda e: self.open_zakat_record_sel())
+
+    def on_zk_row(self, _e=None):
+        sel = self.tree_zk.selection()
+        x = self.zk_row_map.get(sel[0]) if sel else None
+        if x:
+            self.lbl_zk_why.configure(text=f"{x['label']}: {fmt(x['value'])} — {x['why']}")
+
+    def zakat_verdict(self, r):
+        """[العنوان، المبلغ أو التاريخ، السبب] — الجمل نفسها في الهاتف."""
+        v, n = r["verdict"], len(r["missing"])
+        if v["type"] == "missing":
+            return "أكمل المعلومات أولاً", f"{n} {'أسئلة' if 2 < n < 11 else 'سؤال'}", "نحتاج بعض المعلومات لنحسب زكاتك بدقة."
+        if v["type"] == "due":
+            why = (f"2.5% من وعاء {fmt(r['base'])}، ومعها زكاة ما قبضته بعد سنين" if r["items"] and r["poolZakat"] > 0 else
+                   "زكاة ما قبضته بعد سنة أو أكثر، عن سنة واحدة" if r["items"] else f"2.5% من وعاء {fmt(r['base'])} حال عليه الحول")
+            return "زكاتك الآن", self.money(v["amount"]), why
+        if v["type"] == "below":
+            return "لا زكاة عليك الآن", "", f"مالك الزكوي {fmt(v['value'])} دون النصاب {fmt(r['nisab'])}"
+        if v["type"] == "debt":
+            return "لا زكاة عليك الآن", "", (f"تُخصم ديونك التي لا يقابلها شيء {fmt(r['uncovered'])}، فيبقى "
+                                             f"{fmt(v['value'])} وهو دون النصاب {fmt(r['nisab'])}")
+        if v["type"] == "wait":
+            return "يكتمل الحول يوم", hijri_label_iso(v["date"]), \
+                f"{v['date']} م" + (f" — على {fmt(r['upcoming'][0]['value'])}" if r["notCompleted"] else "")
+        c = self.db.conn.execute("SELECT MAX(date) FROM zakat_records").fetchone()[0]
+        return "لا زكاة عليك الآن", "", f"أخرجت زكاة الحول الماضي في {c}" if c else "لا يوجد مال زكوي مسجل"
+
+    @staticmethod
+    def both_dates(d):
+        return f"{hijri_label_iso(d)} ({d})"
+
+    def refresh_zakat(self):
+        r = self.zk_result = self.db.zakat_now()
+        title, big, why = self.zakat_verdict(r)
+        self.zk_h_date.configure(text=today_label(date.today()))
+        self.zk_h_title.configure(text=title)
+        self.zk_h_big.configure(text=big)
+        rec = self.db.zakat_record_today()
+        if rec:
+            paid = self.db.zakat_paid(rec[0])
+            why += f"\nسُجّلت اليوم: المدفوع {fmt(paid)} من {fmt(rec[1])}" + (" ✓" if paid >= rec[1] - 0.005 else "")
+        self.zk_h_why.configure(text=why)
+        for b in (self.btn_zk_missing, self.btn_zk_record):
+            b.pack_forget()
+        if r["missing"]:
+            self.btn_zk_missing.configure(text=f"أكمل المعلومات ({len(r['missing'])})")
+            self.btn_zk_missing.pack(fill="x", pady=(px(6), 0))
+        if r["verdict"]["type"] == "due" or rec:
+            self.btn_zk_record.pack(fill="x", pady=(px(6), 0))
+        pr = self.db.zakat_prices()
+        self.lbl_zk_price.configure(
+            text=(f"غرام الذهب عيار 24: {fmt(pr['gold'])} بتاريخ {pr['goldDate']}"
+                  + ("" if self.db.zakat_price_fresh(pr["goldDate"]) else f" — قديم (أكثر من {ZAKAT_PRICE_DAYS} أيام)، حدّثه")
+                  if pr["gold"] else "لم تكتب سعر الذهب بعد — اضغط «احسب / حدّث الأسعار»")
+            + (f"   •   غرام الفضة: {fmt(pr['silver'])} بتاريخ {pr['silverDate']}" if pr["silver"] else ""),
+            foreground=C["muted"] if pr["gold"] and self.db.zakat_price_fresh(pr["goldDate"]) else C["danger"])
+        self.lbl_zk_notes.configure(text="اسأل مفتيًا: " + "   •   ".join(r["notes"]) if r["notes"] else "")
+        self.tree_zk.clear()
+        self.zk_row_map = {}
+        for x in r["rows"]:
+            reason = x["reason"] + (f" {self.both_dates(x['date'])}" if x.get("date") else "") + \
+                (" • اسأل مفتيًا" if x.get("mufti") else "")
+            label = ("✓ " if x["inc"] else "✗ ") + x["label"] + \
+                (f" ({x['grams']:.6g} غ خالص)" if x.get("grams") is not None else "")
+            iid = self.tree_zk.add((label, fmt(x["value"]), reason), tags=("in",) if x["inc"] else ("sub",))
+            self.zk_row_map[iid] = dict(label=label[2:], value=x["value"], why=reason)
+        if not r["rows"]:
+            self.tree_zk.add(("لا يوجد مال مسجل بعد", "", "سجّل حساباتك وأصولك وديونك في «أموالي»"), tags=("sub",))
+        s = self.tree_zk_sum
+        s.clear()
+        if r["nisab"]:
+            s.add((f"النصاب: 85 غ ذهب × {fmt(r['goldPrice'])}", fmt(r["nisab"])))
+        s.add(("ما حال حوله", fmt(r["completed"])))
+        if r["notCompleted"]:
+            s.add(("لم يكتمل حوله", fmt(r["notCompleted"])))
+        if r["debt"]:
+            s.add(("ديون عليك", fmt(r["debt"])), tags=("over",))
+            for st in r["steps"]:
+                if st["used"] > 0.005:
+                    s.add((f"   يقابلها: {st['label']}", fmt(st["used"])), tags=("sub",))
+            s.add(("   الباقي بلا مقابل يُخصم من الوعاء", fmt(r["uncovered"])), tags=("over",) if r["uncovered"] > 0.005 else ())
+        s.add(("الوعاء بعد الديون", fmt(r["base"])))
+        if r["nisab"]:
+            s.add(("مجموع الأجزاء (ذهب ÷ 85 + فضة ÷ 595 + نقود ÷ النصاب)", f"{r['parts']:.3f}" + (" ✓" if r["reached"] else "")),
+                  tags=("in",) if r["reached"] else ())
+        s.add(("الزكاة", self.money(r["zakat"])), tags=("total",))
+        self.tree_zk_up.clear()
+        for u in r["upcoming"][:12]:
+            self.tree_zk_up.add((u["label"], self.both_dates(u["date"]), fmt(u["value"])))
+        self.tree_zk_rec.clear()
+        for rid, d, gp, sp, nisab, base, due, details, paid in self.db.zakat_records():
+            left = max(0.0, due - paid)
+            self.tree_zk_rec.add((hijri_label_iso(d), d, fmt(due), fmt(paid), "✓" if left <= 0.005 else fmt(left)),
+                                 tags=("done",) if left <= 0.005 else (), iid=f"z{rid}")
+
+    def zk_window(self, title, width=470):
+        win = tk.Toplevel(self)
+        win.withdraw()
+        win.title(title)
+        win.configure(bg=C["bg"])
+        win.resizable(False, False)
+        win.transient(self)
+        box = ttk.Frame(win, style="Card.TFrame", padding=px(18))
+        box.pack(fill="both", expand=True, padx=px(12), pady=px(12))
+        ttk.Label(box, text=title, style="Title.TLabel", anchor="e").pack(fill="x")
+        win.bind("<Escape>", lambda e: win.destroy())
+        win.wrap = px(width)
+        return win, box
+
+    def zk_show(self, win):
+        center_window(win, self)
+        win.deiconify()
+        win.grab_set()
+        win.focus_set()
+        self.zakat_dialog = win
+
+    def zk_note(self, box, text, **pack):
+        ttk.Label(box, text=text, style="Muted.TLabel", anchor="e", justify="right",
+                  wraplength=box.winfo_toplevel().wrap).pack(fill="x", **pack)
+
+    # ---- الحاسبة: الأسعار، ومال غير مسجل، وممتلكات تقابل الدين
+    def open_zakat_calc(self):
+        pr, extra, other = self.db.zakat_prices(), self.db.zakat_json("zakat_extra"), self.db.zakat_json("zakat_other")
+        win, box = self.zk_window("حاسبة الزكاة")
+        self.zk_note(box, "نستخدم ما سجّلته في البرنامج (الحسابات، والدخل، والأصول، والديون). اكتب هنا ما ينقص فقط.",
+                     pady=(px(2), px(10)))
+        g = lambda x: f"{x:g}" if x else ""
+        v_gold, v_silver = tk.StringVar(value=g(pr["gold"])), tk.StringVar(value=g(pr["silver"]))
+        v_ea, v_ed = tk.StringVar(value=g(extra.get("amount"))), tk.StringVar(value=extra.get("date", ""))
+        v_ov, v_aged = tk.StringVar(value=g(other.get("value"))), tk.IntVar(value=1 if other.get("aged") else 0)
+        r = self.row(box)
+        lbl(r, "سعر غرام الذهب عيار 24 اليوم", first=True)
+        e_gold = ttk.Entry(r, textvariable=v_gold, width=11, justify="right")
+        e_gold.pack(side="right")
+        r = self.row(box, pady=(px(8), 0))
+        lbl(r, "سعر غرام الفضة الخالصة", first=True)
+        ttk.Entry(r, textvariable=v_silver, width=11, justify="right").pack(side="right")
+        has_silver = self.db.conn.execute("SELECT 1 FROM assets WHERE kind='فضة' LIMIT 1").fetchone()
+        lbl(r, "" if has_silver else "(اختياري)")
+        self.zk_note(box, (f"آخر سعر للذهب كتبته: {fmt(pr['gold'])} بتاريخ {pr['goldDate']}. " if pr["gold"] else "")
+                     + f"السعر يُقبل إذا كان عمره {ZAKAT_PRICE_DAYS} أيام أو أقل.", pady=(px(4), 0))
+        ttk.Label(box, text="مال غير مسجل في البرنامج (اختياري)", style="Card.TLabel", anchor="e",
+                  font=(FONT, 10, "bold")).pack(fill="x", pady=(px(12), px(2)))
+        r = self.row(box)
+        lbl(r, "المبلغ", first=True)
+        ttk.Entry(r, textvariable=v_ea, width=11, justify="right").pack(side="right")
+        lbl(r, "أملكه منذ")
+        date_field(r, v_ed).pack(side="right")
+        self.zk_note(box, "مثل نقد في البيت لم تسجله.")
+        ttk.Label(box, text="ممتلكات أخرى تقابل الدين (اختياري)", style="Card.TLabel", anchor="e",
+                  font=(FONT, 10, "bold")).pack(fill="x", pady=(px(12), px(2)))
+        r = self.row(box)
+        lbl(r, "قيمتها", first=True)
+        ttk.Entry(r, textvariable=v_ov, width=11, justify="right").pack(side="right")
+        ttk.Checkbutton(r, text="مرّت عليها سنة، وتُباع لسداد الدين", variable=v_aged,
+                        style="Card.TCheckbutton").pack(side="right", padx=(0, px(14)))
+        self.zk_note(box, "مثل سيارة زائدة عن الحاجة. لا تكتب بيت السكن ولا حلي اللبس.")
+
+        def num(v):
+            try:
+                return parse_amount(v.get()) if v.get().strip() else 0.0
+            except ValueError:
+                return None
+
+        def save():
+            today = date.today().isoformat()
+            gold, silver, ea, ov = num(v_gold), num(v_silver), num(v_ea), num(v_ov)
+            if not gold:
+                return messagebox.showerror(APP_TITLE, "اكتب سعر غرام الذهب عيار 24 اليوم.", parent=win)
+            if None in (silver, ea, ov):
+                return messagebox.showerror(APP_TITLE, "أدخل أرقاماً صحيحة.", parent=win)
+            ed = v_ed.get().strip()
+            if ea and ed:
+                d = parse_date(ed)
+                if not d:
+                    return messagebox.showerror(APP_TITLE, "صيغة التاريخ غير صحيحة.", parent=win)
+                if d.isoformat() > today:
+                    return messagebox.showerror(APP_TITLE, "تاريخ التملك لا يكون بعد اليوم.", parent=win)
+                ed = d.isoformat()
+            self.db.set_setting("zakat_gold_price", gold)
+            self.db.set_setting("zakat_gold_date", today)
+            if silver:
+                self.db.set_setting("zakat_silver_price", silver)
+                self.db.set_setting("zakat_silver_date", today)
+            self.db.set_setting("zakat_extra", json.dumps({"amount": ea, "date": ed or today}) if ea else "")
+            self.db.set_setting("zakat_other", json.dumps({"value": ov, "aged": bool(v_aged.get())}) if ov else "")
+            win.destroy()
+            self.refresh_zakat()
+            if self.zk_result["missing"]:
+                self.open_zakat_missing()
+            else:
+                self.toast("تم الحساب ✓")
+
+        b = self.row(box, pady=(px(14), 0))
+        ttk.Button(b, text="احسب", style="Accent.TButton", command=save).pack(side="left")
+        ttk.Button(b, text="إلغاء", command=win.destroy).pack(side="left", padx=px(6))
+        win.bind("<Return>", lambda e: save())
+        self.zk_show(win)
+        e_gold.focus_set()
+
+    # ---- الأسئلة الناقصة فقط
+    def open_zakat_missing(self):
+        r = self.db.zakat_now()
+        if not r["missing"]:
+            self.refresh_zakat()
+            return self.toast("اكتملت المعلومات ✓")
+        win, box = self.zk_window("أكمل المعلومات", 520)
+        self.zk_note(box, "نسأل عن الناقص فقط، ولا نفترض شيئاً عن أموالك.", pady=(px(2), px(8)))
+        answers = []
+        for m in r["missing"]:
+            ttk.Label(box, text=m["text"], style="Card.TLabel", anchor="e", justify="right",
+                      wraplength=win.wrap, font=(FONT, 10, "bold")).pack(fill="x", pady=(px(8), px(2)))
+            row = self.row(box)
+            v = tk.StringVar()
+            if m["type"] == "price":
+                ttk.Button(row, text="أدخل الأسعار", command=lambda: (win.destroy(), self.open_zakat_calc())).pack(side="right")
+                continue
+            if m["type"] == "account":
+                date_field(row, v).pack(side="right")
+                ttk.Label(row, text=f"الرصيد الافتتاحي {fmt(m['amount'])} — اكتب تاريخاً تقريبياً",
+                          style="Muted.TLabel").pack(side="right", padx=(0, px(8)))
+                opts = None
+            elif m.get("field") == "value":
+                ttk.Entry(row, textvariable=v, width=14, justify="right").pack(side="right")
+                opts = None
+            else:
+                if m.get("field") == "purity":
+                    kind = self.db.conn.execute("SELECT kind FROM assets WHERE id=?", (m["id"],)).fetchone()[0]
+                    opts = [(k, f"{k}‰") for k in SILVER_PURITY] if kind == "فضة" else [(k, f"عيار {k}") for k in GOLD_KARATS]
+                else:
+                    opts = {"kind": ZAKAT_LOAN_KINDS, "hope": ZAKAT_HOPE}.get(m.get("field")) or [o[:2] for o in m["options"]]
+                ttk.Combobox(row, textvariable=v, state="readonly", width=30, justify="right",
+                             values=[l for _, l in opts]).pack(side="right")
+            answers.append((m, v, opts))
+
+        def save():
+            n = 0
+            for m, v, opts in answers:
+                val = v.get().strip()
+                if not val:
+                    continue
+                if opts is not None:
+                    val = next(k for k, l in opts if l == val)
+                elif m["type"] == "account":
+                    d = parse_date(val)
+                    if not d:
+                        return messagebox.showerror(APP_TITLE, "صيغة التاريخ غير صحيحة.", parent=win)
+                    val = d.isoformat()
+                else:
+                    try:
+                        val = parse_amount(val)
+                    except ValueError:
+                        return messagebox.showerror(APP_TITLE, "أدخل رقماً صحيحاً.", parent=win)
+                self.db.zakat_answer(m["type"], m["id"], m.get("field"), val)
+                n += 1
+            win.destroy()
+            self.refresh_zakat()
+            left = len(self.zk_result["missing"])
+            self.toast(f"حُفظت {n} إجابة" + (f" — بقي {left}" if left else " — اكتملت المعلومات ✓"))
+
+        self._zk_answers, self._zk_save = answers, save   # للاختبار الآلي
+        b = self.row(box, pady=(px(14), 0))
+        if answers:
+            ttk.Button(b, text="حفظ الإجابات", style="Accent.TButton", command=save).pack(side="left")
+        ttk.Button(b, text="إغلاق", command=win.destroy).pack(side="left", padx=px(6))
+        self.zk_show(win)
+
+    # ---- تسجيل الإخراج (على أجزاء) والسجل
+    def record_zakat(self):
+        r, rec = self.db.zakat_now(), self.db.zakat_record_today()
+        if r["verdict"]["type"] != "due" and not rec:
+            return messagebox.showinfo(APP_TITLE, "لا زكاة واجبة الآن لتسجيلها.")
+        rid = self.db.save_zakat_record(r) if r["verdict"]["type"] == "due" else rec[0]
+        self.refresh_zakat()
+        self.open_zakat_record(rid)
+
+    def open_zakat_record_sel(self):
+        sel = self.tree_zk_rec.selection()
+        if sel and sel[0].startswith("z"):
+            self.open_zakat_record(int(sel[0][1:]))
+
+    def open_zakat_record(self, rid):
+        rec = self.db.zakat_record(rid)
+        if not rec:
+            return
+        _, d, gp, sp, nisab, base, due, details, paid = rec
+        left = max(0.0, due - paid)
+        win, box = self.zk_window(f"زكاة {hijri_label_iso(d)}", 560)
+        self.zk_note(box, f"{d} م" + (f"   •   غرام الفضة {fmt(sp)}" if sp else ""))
+        st = self.row(box, pady=(px(8), px(4)))
+        for name, value, color in (("الواجب", fmt(due), C["text"]),
+                                   ("المدفوع", fmt(paid), C["success"] if left <= 0.005 else C["text"]),
+                                   ("الباقي", fmt(left), C["success"] if left <= 0.005 else C["danger"]),
+                                   ("الوعاء", fmt(base or 0), C["text"]), ("غرام الذهب", fmt(gp or 0), C["text"]),
+                                   ("النصاب", fmt(nisab or 0), C["text"])):
+            stat_card(st, name).configure(text=value, foreground=color)
+        if left > 0.005:
+            ttk.Label(box, text="سجّل دفعة (يمكن الدفع على أجزاء)", style="Card.TLabel", anchor="e",
+                      font=(FONT, 10, "bold")).pack(fill="x", pady=(px(8), px(2)))
+            v_amt, v_date, v_acc = tk.StringVar(value=f"{round(left, 2):g}"), tk.StringVar(value=date.today().isoformat()), tk.StringVar()
+            r = self.row(box)
+            lbl(r, "المبلغ", first=True)
+            ttk.Entry(r, textvariable=v_amt, width=11, justify="right").pack(side="right")
+            ttk.Button(r, text="الباقي", style="Small.TButton",
+                       command=lambda: v_amt.set(f"{round(left, 2):g}")).pack(side="right", padx=(px(4), 0))
+            lbl(r, "التاريخ")
+            date_field(r, v_date).pack(side="right")
+            lbl(r, "من حساب")
+            cb = ttk.Combobox(r, textvariable=v_acc, state="readonly", width=12, justify="right", values=list(self.acc_map))
+            cb.pack(side="right")
+            v_acc.set(next(iter(self.acc_map), ""))
+            self.zk_note(box, f"تُسجَّل مصروفاً في تصنيف «{ZAKAT_CATEGORY}».")
+
+            def pay():
+                try:
+                    amount = parse_amount(v_amt.get())
+                except ValueError:
+                    return messagebox.showerror(APP_TITLE, "أدخل مبلغاً صحيحاً أكبر من صفر.", parent=win)
+                if amount > left + 0.005:
+                    return messagebox.showerror(APP_TITLE, f"المبلغ أكبر من الباقي ({fmt(left)}).", parent=win)
+                pd = parse_date(v_date.get())
+                if not pd:
+                    return messagebox.showerror(APP_TITLE, "صيغة التاريخ غير صحيحة.", parent=win)
+                self.db.add_zakat_payment(rid, pd.isoformat(), amount, self.acc_map.get(v_acc.get()))
+                win.destroy()
+                self.reload_categories()
+                self.refresh_zakat()
+                done = self.db.zakat_paid(rid) >= due - 0.005
+                self.toast("✓ أُخرجت الزكاة كاملة، تقبّل الله منك" if done else "تم تسجيل الدفعة ✓")
+                if not done:
+                    self.open_zakat_record(rid)
+
+            ttk.Button(box, text="سجّل الدفعة", style="Accent.TButton", command=pay).pack(anchor="w", pady=(px(4), 0))
+        else:
+            ttk.Label(box, text="✓ أُخرجت الزكاة كاملة — تقبّل الله منك", style="Card.TLabel", anchor="e",
+                      foreground=C["success"], font=(FONT, 11, "bold")).pack(fill="x", pady=(px(8), 0))
+        pays = self.db.conn.execute(
+            "SELECT e.date, e.amount, COALESCE(a.name,'') FROM expenses e LEFT JOIN accounts a ON a.id=e.account_id "
+            "WHERE e.zakat_id=? ORDER BY e.date, e.id", (rid,)).fetchall()
+        ttk.Label(box, text="الدفعات", style="Card.TLabel", anchor="e", font=(FONT, 10, "bold")).pack(fill="x", pady=(px(10), px(2)))
+        fr, tp = make_tree(box, ("التاريخ", "المبلغ", "الحساب"), (120, 120, 160), height=max(1, min(len(pays), 4)))
+        fr.pack(fill="x")
+        for pd, amt, acc in pays:
+            tp.add((pd, fmt(amt), acc))
+        if not pays:
+            tp.add(("لا توجد دفعات بعد", "", ""), tags=("sub",))
+        try:
+            rows = json.loads(details or "{}").get("rows", [])
+        except ValueError:
+            rows = []
+        if rows:
+            ttk.Label(box, text="تفاصيل الحساب يومها", style="Card.TLabel", anchor="e",
+                      font=(FONT, 10, "bold")).pack(fill="x", pady=(px(10), px(2)))
+            fr, td = make_tree(box, ("البند", "المبلغ", "السبب"), (170, 90, 260), height=min(len(rows), 6))
+            fr.pack(fill="x")
+            for lab, v, inc, why in rows:
+                td.add((("✓ " if inc else "✗ ") + lab, fmt(v), why), tags=("in",) if inc else ("sub",))
+
+        def delete():
+            if messagebox.askyesno(APP_TITLE, "حذف سجل الزكاة؟\nتبقى دفعاته مصروفات عادية في تصنيف «زكاة وصدقات».",
+                                   parent=win):
+                self.db.delete_zakat_record(rid)
+                win.destroy()
+                self.refresh_zakat()
+                self.toast("تم حذف السجل")
+
+        b = self.row(box, pady=(px(12), 0))
+        ttk.Button(b, text="إغلاق", command=win.destroy).pack(side="left")
+        ttk.Button(b, text="حذف هذا السجل", style="Danger.TButton", command=delete).pack(side="right")
+        self.zk_show(win)
+
+    def data_zakat(self):
+        r = self.db.zakat_now()
+        title, big, why = self.zakat_verdict(r)
+        pr = self.db.zakat_prices()
+        recs = list(reversed(self.db.zakat_records()))
+        return dict(
+            name="zakat", title="حساب الزكاة", subtitle=f"{today_label(date.today())} — {ZAKAT_DISCLAIMER}",
+            cards=[("الحكم", f"{title} {big}".strip()), ("السبب", why),
+                   ("غرام الذهب", f"{fmt(pr['gold'])} ({pr['goldDate']})" if pr["gold"] else "—"),
+                   ("النصاب", fmt(r["nisab"]) if r["nisab"] else "—"), ("ما حال حوله", fmt(r["completed"])),
+                   ("لم يكتمل حوله", fmt(r["notCompleted"])), ("ديون بلا مقابل", fmt(r["uncovered"])),
+                   ("الوعاء", fmt(r["base"])), ("الزكاة", fmt(r["zakat"]))],
+            tables=[dict(title="البنود", header=["البند", "المبلغ", "دخل في الحساب", "السبب", "التاريخ"],
+                         rows=[(x["label"], x["value"], "نعم" if x["inc"] else "لا", x["reason"],
+                                self.both_dates(x["date"]) if x.get("date") else "") for x in r["rows"]]),
+                    dict(title="سجل الزكاة", header=["التاريخ", "الهجري", "سعر الذهب", "الوعاء", "الواجب", "المدفوع"],
+                         rows=[(z[1], hijri_label_iso(z[1]), z[2] or 0, z[5] or 0, z[6], z[8]) for z in recs])])
+
     # ------------------------------------------------------------ تنبيه الزكاة والصدقة
     def toggle_zakat(self):
         self.db.set_setting("zakat_reminder", "1" if self.v_zakat.get() else "0")
@@ -4107,7 +4695,11 @@ class ExpensesApp(tk.Tk):
             return
         today = date.today()
         shown = set(filter(None, self.db.get_setting("zakat_shown", "").split(",")))
-        for ev in sorted(zakat_events(today), key=lambda e: e[1]):
+        try:
+            hawl = self.zakat_hawl_event(today)
+        except Exception:   # التنبيه لا يوقف البرنامج أبداً
+            hawl = None
+        for ev in ([hawl] if hawl else []) + sorted(zakat_events(today), key=lambda e: e[1]):
             if ev[1] <= today <= ev[2] and ev[0] not in shown:
                 shown.add(ev[0])
                 self.db.set_setting("zakat_shown", ",".join(sorted(shown)[-40:]))
@@ -4119,9 +4711,15 @@ class ExpensesApp(tk.Tk):
         return next((e for e in sorted(zakat_events(today), key=lambda e: e[1]) if e[2] >= today),
                     zakat_events(today)[0])
 
-    def zakat_estimate(self):
-        nw = self.db.net_worth()
-        return max(0.0, nw["cash"]) + nw["invest"] + nw["receivable"] - nw["payable"]
+    def zakat_hawl_event(self, today):
+        """تنبيه اكتمال الحول: مرة واحدة لكل حول (يتجدد بعد كل سجل زكاة)."""
+        iso = today.isoformat()
+        if self.db.zakat_now(iso, any_price=True)["verdict"]["type"] != "due":
+            return None
+        c = self.db.conn.execute("SELECT MAX(date) FROM zakat_records WHERE date < ?", (iso,)).fetchone()[0] or "0"
+        return (f"hawl_{c}", today, today, "🤲  حال الحول على مالك",
+                "اكتمل الحول على مالك الذي بلغ النصاب، فحان وقت إخراج زكاته.\n"
+                "افتح «الزكاة والصدقة» لترى التفاصيل وتسجّل إخراجها.", today.year)
 
     def show_zakat(self, ev, test=False):
         key, start, end, title, msg, _y = ev
@@ -4140,15 +4738,22 @@ class ExpensesApp(tk.Tk):
         box.pack(fill="both", expand=True, padx=px(12), pady=px(12))
         ttk.Label(box, text=msg, style="Card.TLabel", anchor="e", justify="right", wraplength=px(430),
                   font=(FONT, 11)).pack(fill="x")
-        base = self.zakat_estimate()
-        if base > 0:
+        try:   # حكم الحساب الآن (بآخر سعر ذهب مكتوب)
+            r = self.db.zakat_now(any_price=True)
+            t, big, why = self.zakat_verdict(r)
             est = ttk.Frame(box, style="Inner.TFrame")
             est.pack(fill="x", pady=(px(14), 0))
-            ttk.Label(est, text=f"تقدير مبدئي: 2.5% من أموالك الحالية ({fmt(base)}) = {self.money(base * 0.025)}",
-                      style="Card.TLabel", anchor="e", font=(FONT, 10, "bold")).pack(fill="x")
-            ttk.Label(est, text="تقدير تقريبي فقط: الزكاة تجب في المال الذي بلغ النصاب وحال عليه الحول، "
-                                "وتختلف أحكام بعض الأموال كالأرض والديون، فاستشر أهل العلم.",
-                      style="Muted.TLabel", anchor="e", justify="right", wraplength=px(430)).pack(fill="x", pady=(px(2), 0))
+            ttk.Label(est, text=f"{t}: {big}" if big else t, style="Card.TLabel", anchor="e",
+                      font=(FONT, 11, "bold")).pack(fill="x")
+            note = why + ("\nبآخر سعر ذهب كتبته؛ حدّث السعر قبل الإخراج." if r["verdict"]["type"] == "due"
+                          and not self.db.zakat_price_fresh(self.db.zakat_prices()["goldDate"]) else "")
+            ttk.Label(est, text=note, style="Muted.TLabel", anchor="e", justify="right",
+                      wraplength=px(430)).pack(fill="x", pady=(px(2), 0))
+            ttk.Button(est, text="افتح حاسبة الزكاة", command=lambda: (win.destroy(), self.go("zakat"))
+                       ).pack(anchor="e", pady=(px(6), 0))
+        except Exception:
+            pass
+        ttk.Label(box, text=ZAKAT_DISCLAIMER, style="Muted.TLabel", anchor="center").pack(fill="x", pady=(px(10), 0))
         b = ttk.Frame(box, style="Inner.TFrame")
         b.pack(fill="x", pady=(px(16), 0))
         ttk.Button(b, text="جزاك الله خيراً", style="Accent.TButton", command=win.destroy).pack(side="left")

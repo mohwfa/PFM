@@ -233,15 +233,15 @@ const Zakat = (() => {
           const a = assetLots(e.a); if (!a || a.qty <= TINY) break;
           const f = Math.min(1, e.qty / a.qty);
           a.qty = Math.max(0, a.qty - e.qty);
-          if (e.t === "aout") { e._lots = takeFraction(a.cls.mode === "pool" ? a.lots : a.basis, f); break; }
           const amt = e.amt || 0;
-          if (a.cls.mode === "pool") {
+          if (e.t === "aout") takeFraction(a.cls.mode === "pool" ? a.lots : a.basis, f);   // خرج إلى سداد دين
+          else if (a.cls.mode === "pool") {
             const back = scale(takeFraction(a.lots, f), amt);   // الربح يتبع حول أصله
             if (e.cash) pushCash(back);
           } else {
             const basis = takeFraction(a.basis, f);
-            if (!e.cash) break;
-            if (a.cls.mode === "muhtakir") {
+            if (!e.cash) { /* الثمن لم يدخل حساباً مسجلاً */ }
+            else if (a.cls.mode === "muhtakir") {
               const bought = basis.reduce((m, l) => (!m || l.bought < m ? l.bought : m), null) || a.first || e.date;
               if (e.date >= addHijriYears(bought, 1)) pushCash(oldMoneyBack(e.date, amt, `ثمن ${a.name}`));
               else pushCash(scale(basis, amt));   // قبل مرور سنة: يُكمل حول المال الذي اشتُريت به

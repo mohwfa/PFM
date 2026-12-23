@@ -1,0 +1,2779 @@
+[
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [
+    {
+     "id": 1,
+     "name": "النقد",
+     "opening": 20000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    },
+    {
+     "id": 2,
+     "name": "المصرف",
+     "opening": 100000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "assets": [
+    {
+     "id": 1,
+     "name": "سبيكة ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24,
+     "price": null
+    },
+    {
+     "id": 2,
+     "name": "بيت السكن",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "home",
+     "acquired": "buy",
+     "price": 2000
+    },
+    {
+     "id": 3,
+     "name": "حلي للبس",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "wear_f",
+     "purity": 21,
+     "price": null
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "معسر",
+     "date": "2025-03-01",
+     "remaining": 8000,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "bad"
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 20,
+     "amt": 20000,
+     "cash": false
+    },
+    {
+     "date": "2019-05-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 200,
+     "amt": 300000,
+     "cash": false
+    },
+    {
+     "date": "2022-05-01",
+     "t": "abuy",
+     "a": 3,
+     "qty": 60,
+     "amt": 9000,
+     "cash": false
+    },
+    {
+     "date": "2025-03-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 8000,
+     "src": "none"
+    }
+   ],
+   "debts": []
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "due",
+    "amount": 3679.5
+   },
+   "zakat": 3679.5,
+   "poolZakat": 3679.5,
+   "itemsZakat": 0,
+   "base": 147180,
+   "completed": 147180,
+   "notCompleted": 0,
+   "parts": 1.2741202441241397,
+   "reached": true,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 120000,
+     "inc": true,
+     "reason": "نقود حال عليها الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "سبيكة ذهب",
+     "value": 27180,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 20,
+     "mufti": false
+    },
+    {
+     "label": "بيت السكن",
+     "value": 400000,
+     "inc": false,
+     "reason": "بيت السكن لا زكاة فيه"
+    },
+    {
+     "label": "حلي للبس",
+     "value": 71347.5,
+     "inc": false,
+     "reason": "حلي امرأة للبس لا زكاة فيه"
+    },
+    {
+     "label": "قرض حسن لي على معسر",
+     "value": 8000,
+     "inc": false,
+     "reason": "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة"
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [
+    {
+     "id": 1,
+     "name": "النقد",
+     "opening": 20000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    },
+    {
+     "id": 2,
+     "name": "المصرف",
+     "opening": 100000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "assets": [
+    {
+     "id": 1,
+     "name": "سبيكة ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24,
+     "price": null
+    },
+    {
+     "id": 2,
+     "name": "بيت السكن",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "home",
+     "acquired": "buy",
+     "price": 2000
+    },
+    {
+     "id": 3,
+     "name": "حلي للبس",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "wear_f",
+     "purity": 21,
+     "price": null
+    },
+    {
+     "id": 9,
+     "name": "أرض 50000",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "use",
+     "acquired": "buy",
+     "price": 500
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "معسر",
+     "date": "2025-03-01",
+     "remaining": 8000,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "bad"
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 20,
+     "amt": 20000,
+     "cash": false
+    },
+    {
+     "date": "2019-05-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 200,
+     "amt": 300000,
+     "cash": false
+    },
+    {
+     "date": "2022-05-01",
+     "t": "abuy",
+     "a": 3,
+     "qty": 60,
+     "amt": 9000,
+     "cash": false
+    },
+    {
+     "date": "2025-03-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 8000,
+     "src": "none"
+    },
+    {
+     "date": "2023-01-01",
+     "t": "abuy",
+     "a": 9,
+     "qty": 100,
+     "amt": 50000,
+     "cash": false
+    }
+   ],
+   "debts": [
+    {
+     "label": "دين",
+     "value": 50000
+    }
+   ]
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "due",
+    "amount": 3679.5
+   },
+   "zakat": 3679.5,
+   "poolZakat": 3679.5,
+   "itemsZakat": 0,
+   "base": 147180,
+   "completed": 147180,
+   "notCompleted": 0,
+   "parts": 1.2741202441241397,
+   "reached": true,
+   "debt": 50000,
+   "uncovered": 0,
+   "steps": [
+    {
+     "label": "مال لم يحل حوله",
+     "avail": 0,
+     "used": 0
+    },
+    {
+     "label": "ممتلكات غير زكوية مرّت عليها سنة",
+     "avail": 50000,
+     "used": 50000
+    },
+    {
+     "label": "ديون مرجوّة لك خارج الوعاء",
+     "avail": 0,
+     "used": 0
+    }
+   ],
+   "propRows": [
+    [
+     "أرض 50000",
+     50000
+    ]
+   ],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 120000,
+     "inc": true,
+     "reason": "نقود حال عليها الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "سبيكة ذهب",
+     "value": 27180,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 20,
+     "mufti": false
+    },
+    {
+     "label": "بيت السكن",
+     "value": 400000,
+     "inc": false,
+     "reason": "بيت السكن لا زكاة فيه"
+    },
+    {
+     "label": "حلي للبس",
+     "value": 71347.5,
+     "inc": false,
+     "reason": "حلي امرأة للبس لا زكاة فيه"
+    },
+    {
+     "label": "أرض 50000",
+     "value": 50000,
+     "inc": false,
+     "reason": "للانتفاع: لا زكاة في قيمته"
+    },
+    {
+     "label": "قرض حسن لي على معسر",
+     "value": 8000,
+     "inc": false,
+     "reason": "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة"
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [
+    {
+     "id": 1,
+     "name": "النقد",
+     "opening": 20000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    },
+    {
+     "id": 2,
+     "name": "المصرف",
+     "opening": 100000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "assets": [
+    {
+     "id": 1,
+     "name": "سبيكة ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24,
+     "price": null
+    },
+    {
+     "id": 2,
+     "name": "بيت السكن",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "home",
+     "acquired": "buy",
+     "price": 2000
+    },
+    {
+     "id": 3,
+     "name": "حلي للبس",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "wear_f",
+     "purity": 21,
+     "price": null
+    },
+    {
+     "id": 9,
+     "name": "أرض 30000",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "use",
+     "acquired": "buy",
+     "price": 300
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "معسر",
+     "date": "2025-03-01",
+     "remaining": 8000,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "bad"
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 20,
+     "amt": 20000,
+     "cash": false
+    },
+    {
+     "date": "2019-05-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 200,
+     "amt": 300000,
+     "cash": false
+    },
+    {
+     "date": "2022-05-01",
+     "t": "abuy",
+     "a": 3,
+     "qty": 60,
+     "amt": 9000,
+     "cash": false
+    },
+    {
+     "date": "2025-03-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 8000,
+     "src": "none"
+    },
+    {
+     "date": "2023-01-01",
+     "t": "abuy",
+     "a": 9,
+     "qty": 100,
+     "amt": 30000,
+     "cash": false
+    }
+   ],
+   "debts": [
+    {
+     "label": "دين",
+     "value": 50000
+    }
+   ]
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "due",
+    "amount": 3179.5
+   },
+   "zakat": 3179.5,
+   "poolZakat": 3179.5,
+   "itemsZakat": 0,
+   "base": 127180,
+   "completed": 147180,
+   "notCompleted": 0,
+   "parts": 1.1009825563779596,
+   "reached": true,
+   "debt": 50000,
+   "uncovered": 20000,
+   "steps": [
+    {
+     "label": "مال لم يحل حوله",
+     "avail": 0,
+     "used": 0
+    },
+    {
+     "label": "ممتلكات غير زكوية مرّت عليها سنة",
+     "avail": 30000,
+     "used": 30000
+    },
+    {
+     "label": "ديون مرجوّة لك خارج الوعاء",
+     "avail": 0,
+     "used": 0
+    }
+   ],
+   "propRows": [
+    [
+     "أرض 30000",
+     30000
+    ]
+   ],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 120000,
+     "inc": true,
+     "reason": "نقود حال عليها الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "سبيكة ذهب",
+     "value": 27180,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 20,
+     "mufti": false
+    },
+    {
+     "label": "بيت السكن",
+     "value": 400000,
+     "inc": false,
+     "reason": "بيت السكن لا زكاة فيه"
+    },
+    {
+     "label": "حلي للبس",
+     "value": 71347.5,
+     "inc": false,
+     "reason": "حلي امرأة للبس لا زكاة فيه"
+    },
+    {
+     "label": "أرض 30000",
+     "value": 30000,
+     "inc": false,
+     "reason": "للانتفاع: لا زكاة في قيمته"
+    },
+    {
+     "label": "قرض حسن لي على معسر",
+     "value": 8000,
+     "inc": false,
+     "reason": "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة"
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [
+    {
+     "id": 1,
+     "name": "النقد",
+     "opening": 20000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    },
+    {
+     "id": 2,
+     "name": "المصرف",
+     "opening": 100000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "assets": [
+    {
+     "id": 1,
+     "name": "سبيكة ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24,
+     "price": null
+    },
+    {
+     "id": 2,
+     "name": "بيت السكن",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "home",
+     "acquired": "buy",
+     "price": 2000
+    },
+    {
+     "id": 3,
+     "name": "حلي للبس",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "wear_f",
+     "purity": 21,
+     "price": null
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "معسر",
+     "date": "2025-03-01",
+     "remaining": 8000,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "bad"
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 20,
+     "amt": 20000,
+     "cash": false
+    },
+    {
+     "date": "2019-05-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 200,
+     "amt": 300000,
+     "cash": false
+    },
+    {
+     "date": "2022-05-01",
+     "t": "abuy",
+     "a": 3,
+     "qty": 60,
+     "amt": 9000,
+     "cash": false
+    },
+    {
+     "date": "2025-03-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 8000,
+     "src": "none"
+    }
+   ],
+   "debts": [
+    {
+     "label": "دين",
+     "value": 50000
+    }
+   ]
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "debt",
+    "value": 97180
+   },
+   "zakat": 0,
+   "poolZakat": 0,
+   "itemsZakat": 0,
+   "base": 97180,
+   "completed": 147180,
+   "notCompleted": 0,
+   "parts": 0.8412760247586892,
+   "reached": false,
+   "debt": 50000,
+   "uncovered": 50000,
+   "steps": [
+    {
+     "label": "مال لم يحل حوله",
+     "avail": 0,
+     "used": 0
+    },
+    {
+     "label": "ممتلكات غير زكوية مرّت عليها سنة",
+     "avail": 0,
+     "used": 0
+    },
+    {
+     "label": "ديون مرجوّة لك خارج الوعاء",
+     "avail": 0,
+     "used": 0
+    }
+   ],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 120000,
+     "inc": true,
+     "reason": "نقود حال عليها الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "سبيكة ذهب",
+     "value": 27180,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 20,
+     "mufti": false
+    },
+    {
+     "label": "بيت السكن",
+     "value": 400000,
+     "inc": false,
+     "reason": "بيت السكن لا زكاة فيه"
+    },
+    {
+     "label": "حلي للبس",
+     "value": 71347.5,
+     "inc": false,
+     "reason": "حلي امرأة للبس لا زكاة فيه"
+    },
+    {
+     "label": "قرض حسن لي على معسر",
+     "value": 8000,
+     "inc": false,
+     "reason": "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة"
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [
+    {
+     "id": 1,
+     "name": "النقد",
+     "opening": 20000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    },
+    {
+     "id": 2,
+     "name": "المصرف",
+     "opening": 100000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "assets": [
+    {
+     "id": 1,
+     "name": "سبيكة ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24,
+     "price": null
+    },
+    {
+     "id": 2,
+     "name": "بيت السكن",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "home",
+     "acquired": "buy",
+     "price": 2000
+    },
+    {
+     "id": 3,
+     "name": "حلي للبس",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "wear_f",
+     "purity": 21,
+     "price": null
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "معسر",
+     "date": "2025-03-01",
+     "remaining": 8000,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "bad"
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 20,
+     "amt": 20000,
+     "cash": false
+    },
+    {
+     "date": "2019-05-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 200,
+     "amt": 300000,
+     "cash": false
+    },
+    {
+     "date": "2022-05-01",
+     "t": "abuy",
+     "a": 3,
+     "qty": 60,
+     "amt": 9000,
+     "cash": false
+    },
+    {
+     "date": "2025-03-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 8000,
+     "src": "none"
+    },
+    {
+     "date": "2026-10-23",
+     "t": "cash+",
+     "amt": 10000,
+     "src": "راتب"
+    }
+   ],
+   "debts": []
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "due",
+    "amount": 3679.5
+   },
+   "zakat": 3679.5,
+   "poolZakat": 3679.5,
+   "itemsZakat": 0,
+   "base": 147180,
+   "completed": 147180,
+   "notCompleted": 10000,
+   "parts": 1.2741202441241397,
+   "reached": true,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 120000,
+     "inc": true,
+     "reason": "نقود حال عليها الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "النقود في الحسابات",
+     "value": 10000,
+     "inc": false,
+     "reason": "راتب: لم يكتمل حوله، ويكتمل",
+     "date": "2027-10-12",
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "سبيكة ذهب",
+     "value": 27180,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 20,
+     "mufti": false
+    },
+    {
+     "label": "بيت السكن",
+     "value": 400000,
+     "inc": false,
+     "reason": "بيت السكن لا زكاة فيه"
+    },
+    {
+     "label": "حلي للبس",
+     "value": 71347.5,
+     "inc": false,
+     "reason": "حلي امرأة للبس لا زكاة فيه"
+    },
+    {
+     "label": "قرض حسن لي على معسر",
+     "value": 8000,
+     "inc": false,
+     "reason": "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة"
+    }
+   ],
+   "upcoming": [
+    {
+     "date": "2027-10-12",
+     "value": 10000,
+     "label": "النقود في الحسابات"
+    }
+   ],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [],
+   "loans": [],
+   "debts": [],
+   "assets": [
+    {
+     "id": 1,
+     "name": "ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24
+    },
+    {
+     "id": 2,
+     "name": "فضة",
+     "kind": "فضة",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 1000
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 51,
+     "amt": 1,
+     "cash": false
+    },
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 238,
+     "amt": 1,
+     "cash": false
+    }
+   ]
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "due",
+    "amount": 1836.8500000000001
+   },
+   "zakat": 1836.8500000000001,
+   "poolZakat": 1836.8500000000001,
+   "itemsZakat": 0,
+   "base": 73474,
+   "completed": 73474,
+   "notCompleted": 0,
+   "parts": 1,
+   "reached": true,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "ذهب",
+     "value": 69309,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 51,
+     "mufti": false
+    },
+    {
+     "label": "فضة",
+     "value": 4165,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 238,
+     "mufti": false
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [],
+   "loans": [],
+   "debts": [],
+   "assets": [
+    {
+     "id": 1,
+     "name": "ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 18
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 100,
+     "amt": 1,
+     "cash": false
+    }
+   ]
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "below",
+    "value": 101925
+   },
+   "zakat": 0,
+   "poolZakat": 0,
+   "itemsZakat": 0,
+   "base": 101925,
+   "completed": 101925,
+   "notCompleted": 0,
+   "parts": 0.8823529411764706,
+   "reached": false,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "ذهب",
+     "value": 101925,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 75,
+     "mufti": false
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "accounts": [
+    {
+     "id": 1,
+     "name": "المصرف",
+     "opening": 0,
+     "openingDate": "2020-01-01"
+    }
+   ],
+   "loans": [],
+   "debts": [],
+   "assets": [
+    {
+     "id": 1,
+     "name": "أرض التربص",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "wait",
+     "acquired": "buy",
+     "price": 2000
+    }
+   ],
+   "events": [
+    {
+     "date": "2021-12-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 100,
+     "amt": 100000,
+     "cash": false
+    },
+    {
+     "date": "2026-12-01",
+     "t": "asell",
+     "a": 1,
+     "qty": 100,
+     "amt": 200000,
+     "cash": true
+    }
+   ]
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 0,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "due",
+    "amount": 5000
+   },
+   "zakat": 5000,
+   "poolZakat": 0,
+   "itemsZakat": 5000,
+   "base": 0,
+   "completed": 0,
+   "notCompleted": 200000,
+   "parts": 0,
+   "reached": false,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 200000,
+     "inc": false,
+     "reason": "ثمن أرض التربص: لم يكتمل حوله، ويكتمل",
+     "date": "2027-11-20",
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "ثمن أرض التربص",
+     "value": 200000,
+     "inc": true,
+     "reason": "قُبض بعد سنة أو أكثر: يُزكّى عن سنة واحدة يوم قبضه",
+     "date": "2026-12-01",
+     "standalone": true
+    }
+   ],
+   "upcoming": [
+    {
+     "date": "2027-11-20",
+     "value": 200000,
+     "label": "النقود في الحسابات"
+    }
+   ],
+   "items": [
+    {
+     "date": "2026-12-01",
+     "value": 200000,
+     "label": "ثمن أرض التربص"
+    }
+   ],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "debts": [],
+   "assets": [],
+   "accounts": [
+    {
+     "id": 1,
+     "name": "المصرف",
+     "opening": 150000,
+     "openingDate": "2023-06-01",
+     "heldSince": "2023-01-01"
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "صديق",
+     "date": "2023-12-01",
+     "remaining": 0,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "good"
+    }
+   ],
+   "events": [
+    {
+     "date": "2023-12-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 150000,
+     "src": "cash"
+    },
+    {
+     "date": "2026-12-01",
+     "t": "repaid",
+     "l": 1,
+     "amt": 150000,
+     "part": 1,
+     "dest": "cash"
+    }
+   ]
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 0,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "due",
+    "amount": 3750
+   },
+   "zakat": 3750,
+   "poolZakat": 0,
+   "itemsZakat": 3750,
+   "base": 0,
+   "completed": 0,
+   "notCompleted": 150000,
+   "parts": 0,
+   "reached": false,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 150000,
+     "inc": false,
+     "reason": "ما قبضته من صديق: لم يكتمل حوله، ويكتمل",
+     "date": "2027-11-20",
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "ما قبضته من صديق",
+     "value": 150000,
+     "inc": true,
+     "reason": "قُبض بعد سنة أو أكثر: يُزكّى عن سنة واحدة يوم قبضه",
+     "date": "2026-12-01",
+     "standalone": true
+    }
+   ],
+   "upcoming": [
+    {
+     "date": "2027-11-20",
+     "value": 150000,
+     "label": "النقود في الحسابات"
+    }
+   ],
+   "items": [
+    {
+     "date": "2026-12-01",
+     "value": 150000,
+     "label": "ما قبضته من صديق"
+    }
+   ],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [
+    {
+     "id": 1,
+     "name": "النقد",
+     "opening": 20000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    },
+    {
+     "id": 2,
+     "name": "المصرف",
+     "opening": 100000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "assets": [
+    {
+     "id": 1,
+     "name": "سبيكة ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24,
+     "price": null
+    },
+    {
+     "id": 2,
+     "name": "بيت السكن",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "home",
+     "acquired": "buy",
+     "price": 2000
+    },
+    {
+     "id": 3,
+     "name": "حلي للبس",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "wear_f",
+     "purity": 21,
+     "price": null
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "معسر",
+     "date": "2025-03-01",
+     "remaining": 8000,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "bad"
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 20,
+     "amt": 20000,
+     "cash": false
+    },
+    {
+     "date": "2019-05-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 200,
+     "amt": 300000,
+     "cash": false
+    },
+    {
+     "date": "2022-05-01",
+     "t": "abuy",
+     "a": 3,
+     "qty": 60,
+     "amt": 9000,
+     "cash": false
+    },
+    {
+     "date": "2025-03-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 8000,
+     "src": "none"
+    },
+    {
+     "date": "2026-10-23",
+     "t": "cash+",
+     "amt": 10000,
+     "src": "راتب"
+    },
+    {
+     "date": "2026-11-15",
+     "t": "cash-",
+     "amt": 10000
+    }
+   ],
+   "debts": []
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "due",
+    "amount": 3679.5
+   },
+   "zakat": 3679.5,
+   "poolZakat": 3679.5,
+   "itemsZakat": 0,
+   "base": 147180,
+   "completed": 147180,
+   "notCompleted": 0,
+   "parts": 1.2741202441241397,
+   "reached": true,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 120000,
+     "inc": true,
+     "reason": "نقود حال عليها الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "سبيكة ذهب",
+     "value": 27180,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 20,
+     "mufti": false
+    },
+    {
+     "label": "بيت السكن",
+     "value": 400000,
+     "inc": false,
+     "reason": "بيت السكن لا زكاة فيه"
+    },
+    {
+     "label": "حلي للبس",
+     "value": 71347.5,
+     "inc": false,
+     "reason": "حلي امرأة للبس لا زكاة فيه"
+    },
+    {
+     "label": "قرض حسن لي على معسر",
+     "value": 8000,
+     "inc": false,
+     "reason": "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة"
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [
+    {
+     "id": 1,
+     "name": "النقد",
+     "opening": 20000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    },
+    {
+     "id": 2,
+     "name": "المصرف",
+     "opening": 100000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "assets": [
+    {
+     "id": 1,
+     "name": "سبيكة ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24,
+     "price": null
+    },
+    {
+     "id": 2,
+     "name": "بيت السكن",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "home",
+     "acquired": "buy",
+     "price": 2000
+    },
+    {
+     "id": 3,
+     "name": "حلي للبس",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "wear_f",
+     "purity": 21,
+     "price": null
+    },
+    {
+     "id": 7,
+     "name": "ذهب جديد",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "معسر",
+     "date": "2025-03-01",
+     "remaining": 8000,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "bad"
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 20,
+     "amt": 20000,
+     "cash": false
+    },
+    {
+     "date": "2019-05-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 200,
+     "amt": 300000,
+     "cash": false
+    },
+    {
+     "date": "2022-05-01",
+     "t": "abuy",
+     "a": 3,
+     "qty": 60,
+     "amt": 9000,
+     "cash": false
+    },
+    {
+     "date": "2025-03-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 8000,
+     "src": "none"
+    },
+    {
+     "date": "2026-11-01",
+     "t": "abuy",
+     "a": 7,
+     "qty": 10,
+     "amt": 13000,
+     "cash": true
+    }
+   ],
+   "debts": []
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "due",
+    "amount": 3694.25
+   },
+   "zakat": 3694.25,
+   "poolZakat": 3694.25,
+   "itemsZakat": 0,
+   "base": 147770,
+   "completed": 147770,
+   "notCompleted": 0,
+   "parts": 1.279227805912652,
+   "reached": true,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 107000,
+     "inc": true,
+     "reason": "نقود حال عليها الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "سبيكة ذهب",
+     "value": 27180,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 20,
+     "mufti": false
+    },
+    {
+     "label": "ذهب جديد",
+     "value": 13590,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 10,
+     "mufti": false
+    },
+    {
+     "label": "بيت السكن",
+     "value": 400000,
+     "inc": false,
+     "reason": "بيت السكن لا زكاة فيه"
+    },
+    {
+     "label": "حلي للبس",
+     "value": 71347.5,
+     "inc": false,
+     "reason": "حلي امرأة للبس لا زكاة فيه"
+    },
+    {
+     "label": "قرض حسن لي على معسر",
+     "value": 8000,
+     "inc": false,
+     "reason": "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة"
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "assets": [],
+   "loans": [],
+   "debts": [],
+   "accounts": [
+    {
+     "id": 1,
+     "name": "المصرف",
+     "opening": 120000,
+     "openingDate": "2024-01-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "events": [
+    {
+     "date": "2026-03-01",
+     "t": "cash-",
+     "amt": 50000
+    },
+    {
+     "date": "2026-06-01",
+     "t": "cash+",
+     "amt": 60000,
+     "src": "هبة"
+    }
+   ]
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 0,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "wait",
+    "date": "2027-05-21"
+   },
+   "zakat": 0,
+   "poolZakat": 0,
+   "itemsZakat": 0,
+   "base": 0,
+   "completed": 0,
+   "notCompleted": 130000,
+   "parts": 0,
+   "reached": false,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 130000,
+     "inc": false,
+     "reason": "رصيد «المصرف» الافتتاحي، هبة: لم يكتمل حوله، ويكتمل",
+     "date": "2027-05-21",
+     "grams": null,
+     "mufti": false
+    }
+   ],
+   "upcoming": [
+    {
+     "date": "2027-05-21",
+     "value": 130000,
+     "label": "النقود في الحسابات"
+    }
+   ],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [
+    {
+     "id": 1,
+     "name": "النقد",
+     "opening": 20000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    },
+    {
+     "id": 2,
+     "name": "المصرف",
+     "opening": 100000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "assets": [
+    {
+     "id": 1,
+     "name": "سبيكة ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24,
+     "price": null
+    },
+    {
+     "id": 2,
+     "name": "بيت السكن",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "home",
+     "acquired": "buy",
+     "price": 2000
+    },
+    {
+     "id": 3,
+     "name": "حلي للبس",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "wear_f",
+     "purity": 21,
+     "price": null
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "معسر",
+     "date": "2025-03-01",
+     "remaining": 8000,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "bad"
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 20,
+     "amt": 20000,
+     "cash": false
+    },
+    {
+     "date": "2019-05-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 200,
+     "amt": 300000,
+     "cash": false
+    },
+    {
+     "date": "2022-05-01",
+     "t": "abuy",
+     "a": 3,
+     "qty": 60,
+     "amt": 9000,
+     "cash": false
+    },
+    {
+     "date": "2025-03-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 8000,
+     "src": "none"
+    },
+    {
+     "date": "2026-11-01",
+     "t": "cash+",
+     "amt": 5000,
+     "profit": true
+    }
+   ],
+   "debts": []
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "due",
+    "amount": 3804.5
+   },
+   "zakat": 3804.5,
+   "poolZakat": 3804.5,
+   "itemsZakat": 0,
+   "base": 152180,
+   "completed": 152180,
+   "notCompleted": 0,
+   "parts": 1.3174046660606848,
+   "reached": true,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 125000,
+     "inc": true,
+     "reason": "نقود حال عليها الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "سبيكة ذهب",
+     "value": 27180,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 20,
+     "mufti": false
+    },
+    {
+     "label": "بيت السكن",
+     "value": 400000,
+     "inc": false,
+     "reason": "بيت السكن لا زكاة فيه"
+    },
+    {
+     "label": "حلي للبس",
+     "value": 71347.5,
+     "inc": false,
+     "reason": "حلي امرأة للبس لا زكاة فيه"
+    },
+    {
+     "label": "قرض حسن لي على معسر",
+     "value": 8000,
+     "inc": false,
+     "reason": "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة"
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [
+    {
+     "id": 1,
+     "name": "النقد",
+     "opening": 20000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    },
+    {
+     "id": 2,
+     "name": "المصرف",
+     "opening": 100000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "assets": [
+    {
+     "id": 1,
+     "name": "سبيكة ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24,
+     "price": null
+    },
+    {
+     "id": 2,
+     "name": "بيت السكن",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "home",
+     "acquired": "buy",
+     "price": 2000
+    },
+    {
+     "id": 3,
+     "name": "حلي للبس",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "wear_f",
+     "purity": 21,
+     "price": null
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "معسر",
+     "date": "2025-03-01",
+     "remaining": 8000,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "bad"
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 20,
+     "amt": 20000,
+     "cash": false
+    },
+    {
+     "date": "2019-05-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 200,
+     "amt": 300000,
+     "cash": false
+    },
+    {
+     "date": "2022-05-01",
+     "t": "abuy",
+     "a": 3,
+     "qty": 60,
+     "amt": 9000,
+     "cash": false
+    },
+    {
+     "date": "2025-03-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 8000,
+     "src": "none"
+    }
+   ],
+   "debts": [],
+   "coveredUntil": "2026-12-01"
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "wait",
+    "date": "2027-11-18"
+   },
+   "zakat": 0,
+   "poolZakat": 0,
+   "itemsZakat": 0,
+   "base": 0,
+   "completed": 0,
+   "notCompleted": 147180,
+   "parts": 0,
+   "reached": false,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 120000,
+     "inc": false,
+     "reason": "زُكّي في سجل سابق، وحوله القادم",
+     "date": "2027-11-18",
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "سبيكة ذهب",
+     "value": 27180,
+     "inc": false,
+     "reason": "زُكّي في سجل سابق، وحوله القادم",
+     "date": "2027-11-18",
+     "grams": 20,
+     "mufti": false
+    },
+    {
+     "label": "بيت السكن",
+     "value": 400000,
+     "inc": false,
+     "reason": "بيت السكن لا زكاة فيه"
+    },
+    {
+     "label": "حلي للبس",
+     "value": 71347.5,
+     "inc": false,
+     "reason": "حلي امرأة للبس لا زكاة فيه"
+    },
+    {
+     "label": "قرض حسن لي على معسر",
+     "value": 8000,
+     "inc": false,
+     "reason": "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة"
+    }
+   ],
+   "upcoming": [
+    {
+     "date": "2027-11-18",
+     "value": 120000,
+     "label": "النقود في الحسابات"
+    },
+    {
+     "date": "2027-11-18",
+     "value": 27180,
+     "label": "سبيكة ذهب"
+    }
+   ],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "assets": [],
+   "debts": [],
+   "accounts": [
+    {
+     "id": 1,
+     "name": "المصرف",
+     "opening": 130000,
+     "openingDate": "2024-01-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "أخي",
+     "date": "2026-06-01",
+     "remaining": 0,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "good"
+    }
+   ],
+   "events": [
+    {
+     "date": "2026-06-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 20000,
+     "src": "cash"
+    },
+    {
+     "date": "2026-09-01",
+     "t": "repaid",
+     "l": 1,
+     "amt": 20000,
+     "part": 1,
+     "dest": "cash"
+    }
+   ]
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 0,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "due",
+    "amount": 3250
+   },
+   "zakat": 3250,
+   "poolZakat": 3250,
+   "itemsZakat": 0,
+   "base": 130000,
+   "completed": 130000,
+   "notCompleted": 0,
+   "parts": 1.1253949703501709,
+   "reached": true,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 130000,
+     "inc": true,
+     "reason": "نقود حال عليها الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [
+    {
+     "id": 1,
+     "name": "النقد",
+     "opening": 20000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    },
+    {
+     "id": 2,
+     "name": "المصرف",
+     "opening": 100000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "assets": [
+    {
+     "id": 1,
+     "name": "سبيكة ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24,
+     "price": null
+    },
+    {
+     "id": 2,
+     "name": "بيت السكن",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "home",
+     "acquired": "buy",
+     "price": 2000
+    },
+    {
+     "id": 3,
+     "name": "حلي للبس",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "wear_f",
+     "purity": 21,
+     "price": null
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "معسر",
+     "date": "2025-03-01",
+     "remaining": 8000,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "bad"
+    },
+    {
+     "id": 2,
+     "dir": "lent",
+     "person": "زبون",
+     "date": "2025-01-01",
+     "due": "2027-06-01",
+     "remaining": 20000,
+     "rateNow": 1,
+     "zakatKind": "trade",
+     "hope": "good"
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 20,
+     "amt": 20000,
+     "cash": false
+    },
+    {
+     "date": "2019-05-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 200,
+     "amt": 300000,
+     "cash": false
+    },
+    {
+     "date": "2022-05-01",
+     "t": "abuy",
+     "a": 3,
+     "qty": 60,
+     "amt": 9000,
+     "cash": false
+    },
+    {
+     "date": "2025-03-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 8000,
+     "src": "none"
+    },
+    {
+     "date": "2025-01-01",
+     "t": "lend",
+     "l": 2,
+     "amt": 20000,
+     "src": "none"
+    }
+   ],
+   "debts": []
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "missing"
+   },
+   "zakat": 4179.5,
+   "poolZakat": 4179.5,
+   "itemsZakat": 0,
+   "base": 167180,
+   "completed": 167180,
+   "notCompleted": 0,
+   "parts": 1.4472579318703198,
+   "reached": true,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 120000,
+     "inc": true,
+     "reason": "نقود حال عليها الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "سبيكة ذهب",
+     "value": 27180,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 20,
+     "mufti": false
+    },
+    {
+     "label": "دين تجارة لي على زبون (مؤجل، بقيمته الحالية)",
+     "value": 20000,
+     "inc": true,
+     "reason": "دين تجارة مرجوّ يُزكّى كل سنة",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "بيت السكن",
+     "value": 400000,
+     "inc": false,
+     "reason": "بيت السكن لا زكاة فيه"
+    },
+    {
+     "label": "حلي للبس",
+     "value": 71347.5,
+     "inc": false,
+     "reason": "حلي امرأة للبس لا زكاة فيه"
+    },
+    {
+     "label": "قرض حسن لي على معسر",
+     "value": 8000,
+     "inc": false,
+     "reason": "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة"
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [
+    {
+     "type": "loan",
+     "id": 2,
+     "field": "value",
+     "text": "قيمة الدين المؤجل على زبون لو بيع اليوم"
+    }
+   ],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "accounts": [
+    {
+     "id": 1,
+     "name": "النقد",
+     "opening": 20000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    },
+    {
+     "id": 2,
+     "name": "المصرف",
+     "opening": 100000,
+     "openingDate": "2026-11-01",
+     "heldSince": "2024-01-01"
+    }
+   ],
+   "assets": [
+    {
+     "id": 1,
+     "name": "سبيكة ذهب",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "save",
+     "purity": 24,
+     "price": null
+    },
+    {
+     "id": 2,
+     "name": "بيت السكن",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع",
+     "purpose": "home",
+     "acquired": "buy",
+     "price": 2000
+    },
+    {
+     "id": 3,
+     "name": "حلي للبس",
+     "kind": "ذهب",
+     "unit": "غرام",
+     "purpose": "wear_f",
+     "purity": 21,
+     "price": null
+    }
+   ],
+   "loans": [
+    {
+     "id": 1,
+     "dir": "lent",
+     "person": "معسر",
+     "date": "2025-03-01",
+     "remaining": 8000,
+     "rateNow": 1,
+     "zakatKind": "qard",
+     "hope": "bad"
+    },
+    {
+     "id": 2,
+     "dir": "lent",
+     "person": "زبون",
+     "date": "2025-01-01",
+     "due": "2027-06-01",
+     "remaining": 20000,
+     "rateNow": 1,
+     "zakatKind": "trade",
+     "hope": "good",
+     "zakatValue": 17000
+    }
+   ],
+   "events": [
+    {
+     "date": "2024-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 20,
+     "amt": 20000,
+     "cash": false
+    },
+    {
+     "date": "2019-05-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 200,
+     "amt": 300000,
+     "cash": false
+    },
+    {
+     "date": "2022-05-01",
+     "t": "abuy",
+     "a": 3,
+     "qty": 60,
+     "amt": 9000,
+     "cash": false
+    },
+    {
+     "date": "2025-03-01",
+     "t": "lend",
+     "l": 1,
+     "amt": 8000,
+     "src": "none"
+    },
+    {
+     "date": "2025-01-01",
+     "t": "lend",
+     "l": 2,
+     "amt": 20000,
+     "src": "none"
+    }
+   ],
+   "debts": []
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 1359,
+   "silverPrice": 17.5,
+   "nisab": 115515,
+   "rate": 0.025,
+   "verdict": {
+    "type": "due",
+    "amount": 4104.5
+   },
+   "zakat": 4104.5,
+   "poolZakat": 4104.5,
+   "itemsZakat": 0,
+   "base": 164180,
+   "completed": 164180,
+   "notCompleted": 0,
+   "parts": 1.421287278708393,
+   "reached": true,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 120000,
+     "inc": true,
+     "reason": "نقود حال عليها الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "سبيكة ذهب",
+     "value": 27180,
+     "inc": true,
+     "reason": "ذهب أو فضة للادخار يُزكّى، وحال عليه الحول",
+     "date": null,
+     "grams": 20,
+     "mufti": false
+    },
+    {
+     "label": "دين تجارة لي على زبون (مؤجل، بقيمته الحالية)",
+     "value": 17000,
+     "inc": true,
+     "reason": "دين تجارة مرجوّ يُزكّى كل سنة",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "بيت السكن",
+     "value": 400000,
+     "inc": false,
+     "reason": "بيت السكن لا زكاة فيه"
+    },
+    {
+     "label": "حلي للبس",
+     "value": 71347.5,
+     "inc": false,
+     "reason": "حلي امرأة للبس لا زكاة فيه"
+    },
+    {
+     "label": "قرض حسن لي على معسر",
+     "value": 8000,
+     "inc": false,
+     "reason": "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة"
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [],
+   "notes": []
+  }
+ },
+ {
+  "inp": {
+   "date": "2026-12-23",
+   "goldPrice": 0,
+   "loans": [],
+   "debts": [],
+   "accounts": [
+    {
+     "id": 1,
+     "name": "المصرف",
+     "opening": 5000,
+     "openingDate": "2026-01-01"
+    }
+   ],
+   "assets": [
+    {
+     "id": 1,
+     "name": "ذهب",
+     "kind": "ذهب",
+     "unit": "غرام"
+    },
+    {
+     "id": 2,
+     "name": "أرض",
+     "kind": "أرض / عقار",
+     "unit": "متر مربع"
+    }
+   ],
+   "events": [
+    {
+     "date": "2025-01-01",
+     "t": "abuy",
+     "a": 1,
+     "qty": 5,
+     "amt": 1,
+     "cash": false
+    },
+    {
+     "date": "2025-01-01",
+     "t": "abuy",
+     "a": 2,
+     "qty": 5,
+     "amt": 1,
+     "cash": false
+    }
+   ]
+  },
+  "out": {
+   "date": "2026-12-23",
+   "goldPrice": 0,
+   "silverPrice": 0,
+   "nisab": 0,
+   "rate": 0.025,
+   "verdict": {
+    "type": "missing"
+   },
+   "zakat": 0,
+   "poolZakat": 0,
+   "itemsZakat": 0,
+   "base": 5001,
+   "completed": 5001,
+   "notCompleted": 0,
+   "parts": 0,
+   "reached": false,
+   "debt": 0,
+   "uncovered": 0,
+   "steps": [],
+   "propRows": [],
+   "rows": [
+    {
+     "label": "النقود في الحسابات",
+     "value": 5000,
+     "inc": true,
+     "reason": "نقود حال عليها الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    },
+    {
+     "label": "ذهب (0%)",
+     "value": 0,
+     "inc": true,
+     "reason": "لم يُحدَّد الغرض بعد، وحال عليه الحول",
+     "date": null,
+     "grams": 0,
+     "mufti": false
+    },
+    {
+     "label": "أرض",
+     "value": 1,
+     "inc": true,
+     "reason": "لم يُحدَّد الغرض بعد، وحال عليه الحول",
+     "date": null,
+     "grams": null,
+     "mufti": false
+    }
+   ],
+   "upcoming": [],
+   "items": [],
+   "missing": [
+    {
+     "type": "price",
+     "metal": "gold",
+     "text": "سعر غرام الذهب عيار 24 اليوم"
+    },
+    {
+     "type": "account",
+     "id": 1,
+     "text": "منذ متى تملك رصيد «المصرف» الافتتاحي؟",
+     "amount": 5000
+    },
+    {
+     "type": "asset",
+     "id": 1,
+     "field": "purpose",
+     "text": "ما الغرض من «ذهب»؟",
+     "options": [
+      [
+       "save",
+       "ادخار",
+       "pool"
+      ],
+      [
+       "trade",
+       "تجارة",
+       "pool"
+      ],
+      [
+       "wear_f",
+       "حلي امرأة للبس",
+       "exempt"
+      ],
+      [
+       "wear_m",
+       "يلبسه رجل، أو أوانٍ",
+       "pool"
+      ]
+     ]
+    },
+    {
+     "type": "asset",
+     "id": 1,
+     "field": "purity",
+     "text": "عيار «ذهب»؟"
+    },
+    {
+     "type": "asset",
+     "id": 2,
+     "field": "purpose",
+     "text": "ما الغرض من «أرض»؟",
+     "options": [
+      [
+       "home",
+       "سكن",
+       "exempt"
+      ],
+      [
+       "use",
+       "بناء أو انتفاع",
+       "exempt"
+      ],
+      [
+       "rent",
+       "للإيجار",
+       "exempt"
+      ],
+      [
+       "wait",
+       "بانتظار ارتفاع السعر",
+       "muhtakir"
+      ],
+      [
+       "trade",
+       "تجارة دائرة (بيع وشراء)",
+       "pool"
+      ]
+     ]
+    },
+    {
+     "type": "asset",
+     "id": 2,
+     "field": "acquired",
+     "text": "كيف تملكت «أرض»؟",
+     "options": [
+      [
+       "buy",
+       "شراء"
+      ],
+      [
+       "inherit",
+       "ميراث"
+      ],
+      [
+       "gift",
+       "هبة"
+      ]
+     ]
+    }
+   ],
+   "notes": []
+  }
+ }
+]

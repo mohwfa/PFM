@@ -429,6 +429,494 @@ def next_zakat_dates(today):
     return res
 
 
+
+# ---------------------------------------------------------------- حاسبة الزكاة الشخصية على المذهب المالكي
+# منقولة من zakat.js في نسخة الهاتف سطراً بسطر، بالمفاتيح نفسها في المدخلات والنتيجة، حتى تتطابق الأرقام في الجهازين.
+# دوال نقية لا تلمس الواجهة ولا قاعدة البيانات. حساب استرشادي، وليس فتوى.
+def add_hijri_years(iso, k):
+    """إضافة سنوات هجرية (أو طرحها) لتاريخ بصيغة YYYY-MM-DD؛ 30 من شهر ناقص في السنة الهدف يصبح 29."""
+    y, m, d = hijri_from_date(date.fromisoformat(iso))
+    r = hijri_to_date(y + k, m, d)
+    if d == 30 and hijri_from_date(r)[1] != m:
+        r = hijri_to_date(y + k, m, 29)
+    return r.isoformat()
+
+
+def hijri_label_iso(iso):
+    return hijri_label(date.fromisoformat(iso))
+
+
+ZAKAT_RATE, GOLD_NISAB_G, SILVER_NISAB_G = 0.025, 85, 595
+_ZK_EPS, _ZK_TINY = 1e-9, 1e-6
+ZAKAT_UNIT_GRAMS = {"غرام": 1, "أونصة": 31.1035, "مثقال": 4.25}
+# أغراض الأصول بحسب النوع: (المفتاح، النص، الحكم) — pool زكوي، exempt لا زكاة، muhtakir أرض تربص، mufti «اسأل مفتيًا»
+ZAKAT_PURPOSES = {
+    "ذهب": [("save", "ادخار", "pool"), ("trade", "تجارة", "pool"), ("wear_f", "حلي امرأة للبس", "exempt"),
+            ("wear_m", "يلبسه رجل، أو أوانٍ", "pool")],
+    "فضة": [("save", "ادخار", "pool"), ("trade", "تجارة", "pool"), ("wear_f", "حلي امرأة للبس", "exempt"),
+            ("wear_m", "يلبسه رجل، أو أوانٍ", "pool")],
+    "أرض / عقار": [("home", "سكن", "exempt"), ("use", "بناء أو انتفاع", "exempt"), ("rent", "للإيجار", "exempt"),
+                   ("wait", "بانتظار ارتفاع السعر", "muhtakir"), ("trade", "تجارة دائرة (بيع وشراء)", "pool")],
+    "أسهم": [("trade", "للمتاجرة", "pool"), ("yield", "للعائد", "mufti"),
+             ("outside", "حصة في شركة تُزكّى خارج التطبيق", "exempt")],
+    "أخرى": [("trade", "للتجارة", "pool"), ("use", "للاستعمال", "exempt")],
+}
+ZAKAT_ACQUIRED = [("buy", "شراء"), ("inherit", "ميراث"), ("gift", "هبة")]
+ZAKAT_LOAN_KINDS = [("qard", "قرض حسن"), ("trade", "دين تجارة")]
+ZAKAT_HOPE = [("good", "مرجوّ السداد"), ("bad", "متعثر")]
+INCOME_ZAKAT_KINDS = {"new": "مال جديد (يبدأ حوله من اليوم)", "profit": "ربح تجارة (يتبع حول رأس ماله)"}
+GOLD_KARATS, SILVER_PURITY = [24, 22, 21, 18], [999, 925, 900, 800]
+ZAKAT_PRICE_DAYS, ZAKAT_CATEGORY = 7, "زكاة وصدقات"
+ZAKAT_DISCLAIMER = "حساب استرشادي على المذهب المالكي، واسأل مفتيًا في حالتك."
+
+
+def zakat_needs_purpose(kind):
+    return kind in ZAKAT_PURPOSES
+
+
+def zakat_needs_purity(kind):
+    return kind in ("ذهب", "فضة")
+
+
+def zakat_needs_acquired(kind):
+    return kind in ("أرض / عقار", "أخرى")
+
+
+def zakat_classify(a):
+    """تصنيف الأصل: mode = pool أو exempt أو muhtakir، مع السبب، و mufti لعرض «اسأل مفتيًا»."""
+    kind = a.get("kind")
+    if kind == "عملات أجنبية":
+        return {"mode": "pool", "reason": "عملة أجنبية تُزكّى كالنقود بسعر الصرف الحالي"}
+    if kind == "عملات رقمية":
+        return {"mode": "pool", "mufti": True, "reason": "عملات رقمية: أُدخلت احتياطاً — اسأل مفتيًا"}
+    p = next((x for x in ZAKAT_PURPOSES.get(kind, []) if x[0] == a.get("purpose")), None)
+    if not p:
+        return {"mode": "pool", "unknown": True, "reason": "لم يُحدَّد الغرض بعد"}
+    inherited = a.get("acquired") in ("inherit", "gift")
+    if kind == "أرض / عقار" and inherited:
+        return {"mode": "exempt", "resale": True,
+                "reason": f"{'موروثة' if a.get('acquired') == 'inherit' else 'موهوبة'}: لا زكاة فيها، وإذا بيعت بدأ حول جديد للثمن"}
+    if p[2] == "pool":
+        if kind == "أخرى" and inherited:
+            return {"mode": "exempt", "resale": True, "reason": "موروث أو موهوب: لا زكاة فيه حتى يُباع"}
+        return {"mode": "pool", "reason": {"save": "ذهب أو فضة للادخار يُزكّى", "trade": "للتجارة: يُقوَّم كل سنة",
+                                           "wear_m": "ما يحرم استعماله يُزكّى"}.get(p[0])}
+    if p[2] == "mufti":
+        return {"mode": "pool", "mufti": True, "reason": "أسهم للعائد: أُدخلت احتياطاً — اسأل مفتيًا"}
+    if p[2] == "muhtakir":
+        return {"mode": "muhtakir", "reason": "أرض تربص: لا تُزكّى كل سنة، بل يُزكّى ثمنها عند البيع عن سنة واحدة"}
+    why = {"wear_f": "حلي امرأة للبس لا زكاة فيه", "home": "بيت السكن لا زكاة فيه", "use": "للانتفاع: لا زكاة في قيمته",
+           "rent": "للإيجار: لا زكاة في قيمته، والأجرة المقبوضة مال جديد", "outside": "تُزكّى خارج التطبيق"}.get(p[0])
+    return {"mode": "exempt", "reason": why or "لا زكاة فيه"}
+
+
+def zakat_offsetable(a):
+    """هل يصلح الأصل غير الزكوي مقابلاً للدين؟ (لا بيت السكن ولا حلي اللبس)"""
+    return a.get("purpose") not in ("home", "wear_f")
+
+
+def zakat_pure_grams(a, qty):
+    g = qty * ZAKAT_UNIT_GRAMS.get(a.get("unit"), 1)
+    if a.get("kind") == "ذهب":
+        return g * (a.get("purity") or 24) / 24
+    if a.get("kind") == "فضة":
+        return g * (a.get("purity") or 1000) / 1000
+    return 0
+
+
+def _zk_sum(lots):
+    return sum(l["v"] for l in lots)
+
+
+def _zk_clean(lots):
+    return [l for l in lots if l["v"] > _ZK_TINY]
+
+
+def _zk_take(lots, f):
+    """يقتطع نسبة f من كل دفعة ويعيدها."""
+    f = max(0.0, min(1.0, f))
+    out = []
+    for l in lots:
+        v = l["v"] * f
+        if v > _ZK_TINY:
+            out.append({**l, "v": v})
+        l["v"] -= v
+    return out
+
+
+def _zk_scale(lots, total):
+    s = _zk_sum(lots)
+    if s > _ZK_TINY:
+        return [{**l, "v": l["v"] * total / s} for l in lots]
+    return [{"s": None, "v": total}] if total > _ZK_TINY else []
+
+
+def _js_round(x):
+    return int(x + 0.5) if x >= 0 else -int(-x + 0.5)
+
+
+def zakat_compute(inp):
+    """الحساب الكامل. المدخلات والنتيجة بالمفاتيح نفسها في zakat.js."""
+    D = inp["date"]
+    gp, sp = float(inp.get("goldPrice") or 0), float(inp.get("silverPrice") or 0)
+    C = inp.get("coveredUntil") or None
+    nisab = GOLD_NISAB_G * gp
+    assets = {a["id"]: {**a, "cls": zakat_classify(a), "qty": 0.0, "lots": [], "basis": [], "first": None}
+              for a in inp.get("assets") or []}
+    loans = {l["id"]: {**l, "lots": [], "part": 0.0} for l in inp.get("loans") or []}
+    missing, standalone = [], []
+    st = {"cash": [], "deficit": 0.0, "broken": True}
+
+    if not gp:
+        missing.append({"type": "price", "metal": "gold", "text": "سعر غرام الذهب عيار 24 اليوم"})
+    for a in inp.get("accounts") or []:
+        if a["opening"] > 0 and not a.get("heldSince"):
+            missing.append({"type": "account", "id": a["id"], "text": f"منذ متى تملك رصيد «{a['name']}» الافتتاحي؟",
+                            "amount": a["opening"]})
+
+    events = []
+    for a in inp.get("accounts") or []:
+        if a["opening"] > 0:
+            hs = a.get("heldSince")
+            events.append({"date": hs if hs and hs < a["openingDate"] else a["openingDate"], "t": "cash+",
+                           "amt": a["opening"], "src": f"رصيد «{a['name']}» الافتتاحي"})
+        elif a["opening"] < 0:
+            events.append({"date": a["openingDate"], "t": "cash-", "amt": -a["opening"]})
+    for e in inp.get("extras") or []:
+        if e["amount"] > 0:
+            events.append({"date": e.get("date") or D, "t": "cash+", "amt": e["amount"], "src": "مال غير مسجل في التطبيق"})
+    events += [dict(e) for e in inp.get("events") or []]
+    order = {"cash+": 0, "repaid": 1, "abuy": 2, "lend": 3, "asell": 2, "aout": 3, "cash-": 4}
+    evs = sorted((e for e in events if e["date"] <= D), key=lambda e: (e["date"], order[e["t"]]))
+
+    def pop_cash(amt):   # الإنفاق من أحدث مال أولاً
+        cash, out = st["cash"], []
+        cash.sort(key=lambda l: l["s"] or "")
+        while amt > _ZK_TINY and cash:
+            l = cash[-1]
+            v = min(l["v"], amt)
+            out.append({**l, "v": v})
+            l["v"] -= v
+            amt -= v
+            if l["v"] <= _ZK_TINY:
+                cash.pop()
+        if amt > _ZK_TINY:
+            st["deficit"] += amt
+        return out
+
+    def push_cash(lots):
+        for l in lots:
+            v = l["v"]
+            if st["deficit"] > _ZK_TINY:
+                c = min(st["deficit"], v)
+                st["deficit"] -= c
+                v -= c
+            if v > _ZK_TINY:
+                st["cash"].append({**l, "v": v})
+
+    def unit_value(a):   # قيمة الوحدة اليوم
+        if a["kind"] == "ذهب":
+            return zakat_pure_grams(a, 1) * gp
+        if a["kind"] == "فضة":
+            return zakat_pure_grams(a, 1) * sp
+        if a.get("price") is not None:
+            return a["price"]
+        return (_zk_sum(a["lots"]) + _zk_sum(a["basis"])) / a["qty"] if a["qty"] > _ZK_TINY else 0
+
+    def old_money_back(d, value, label):   # رجع بعد سنة أو أكثر: وحده إن بلغ نصاباً، وإلا مع بقية المال
+        if value <= _ZK_TINY:
+            return []
+        if nisab > 0 and value >= nisab - _ZK_EPS:
+            standalone.append({"date": d, "value": value, "label": label})
+            return [{"s": d, "v": value, "src": label}]
+        return [{"s": d, "v": value, "imm": True, "src": label}]
+
+    def pool_parts():
+        gold = silver = 0.0
+        other = max(0.0, _zk_sum(st["cash"]) - st["deficit"])
+        for a in assets.values():
+            if a["cls"]["mode"] != "pool" or a["qty"] <= _ZK_TINY:
+                continue
+            if a["kind"] == "ذهب":
+                gold += zakat_pure_grams(a, a["qty"])
+            elif a["kind"] == "فضة":
+                silver += zakat_pure_grams(a, a["qty"])
+            else:
+                other += a["qty"] * unit_value(a)
+        for l in loans.values():   # الدين المرجوّ الذي لي ما زال ملكي
+            if l["dir"] == "lent" and l.get("hope") != "bad" and l["part"] > _ZK_TINY:
+                other += _zk_sum(l["lots"])
+        return {"gold": gold, "silver": silver, "other": other}
+
+    def parts_of(p):
+        return ((p["gold"] / GOLD_NISAB_G + p["other"] / nisab) if gp else 0) + p["silver"] / SILVER_NISAB_G
+
+    for l in loans.values():
+        l["tradeGood"] = l["dir"] == "lent" and l.get("zakatKind") == "trade" and l.get("hope") != "bad"
+
+    def end_of_day(d):
+        if parts_of(pool_parts()) < 1 - _ZK_EPS:
+            st["broken"] = True
+        elif st["broken"]:   # اكتمل النصاب بعد نقص: يبدأ حول الجميع من هذا اليوم
+            groups = [st["cash"]] + [a["lots"] for a in assets.values() if a["cls"]["mode"] == "pool"] + \
+                     [l["lots"] for l in loans.values() if l["dir"] == "lent" and l.get("hope") != "bad"]
+            for lots in groups:
+                for l in lots:
+                    l["s"], l["imm"] = d, False
+            st["broken"] = False
+
+    for i, e in enumerate(evs):
+        t = e["t"]
+        if t == "cash+":
+            if e.get("profit") and st["cash"]:   # ربح التجارة يتبع حول أصله (أقدم مال)
+                v = e["amt"]
+                if st["deficit"] > _ZK_TINY:
+                    c = min(st["deficit"], v)
+                    st["deficit"] -= c
+                    v -= c
+                st["cash"].sort(key=lambda l: l["s"] or "")
+                st["cash"][0]["v"] += v
+            else:
+                push_cash([{"s": e.get("start") or e["date"], "v": e["amt"], "src": e.get("src") or "دخل"}])
+        elif t == "cash-":
+            pop_cash(e["amt"])
+        elif t == "abuy":
+            a = assets.get(e["a"])
+            if a:
+                lots = pop_cash(e["amt"]) if e.get("cash") else [{"s": e["date"], "v": e["amt"], "src": a["name"]}]
+                a["qty"] += e["qty"]
+                a["first"] = a["first"] or e["date"]
+                if a["cls"]["mode"] == "pool":
+                    a["lots"] += [{**l, "s": l["s"] or e["date"]} for l in _zk_scale(lots, e["amt"])]
+                else:
+                    a["basis"] += [{**l, "s": l["s"] or e["date"], "bought": e["date"]} for l in _zk_scale(lots, e["amt"])]
+        elif t in ("asell", "aout"):
+            a = assets.get(e["a"])
+            if a and a["qty"] > _ZK_TINY:
+                f = min(1, e["qty"] / a["qty"])
+                a["qty"] = max(0.0, a["qty"] - e["qty"])
+                if t == "aout":
+                    _zk_take(a["lots"] if a["cls"]["mode"] == "pool" else a["basis"], f)
+                else:
+                    amt = e.get("amt") or 0
+                    if a["cls"]["mode"] == "pool":
+                        back = _zk_scale(_zk_take(a["lots"], f), amt)   # الربح يتبع حول أصله
+                        if e.get("cash"):
+                            push_cash(back)
+                    else:
+                        basis = _zk_take(a["basis"], f)
+                        if e.get("cash"):
+                            if a["cls"]["mode"] == "muhtakir":
+                                bought = min((l["bought"] for l in basis), default=None) or a["first"] or e["date"]
+                                if e["date"] >= add_hijri_years(bought, 1):
+                                    push_cash(old_money_back(e["date"], amt, f"ثمن {a['name']}"))
+                                else:
+                                    push_cash(_zk_scale(basis, amt))
+                            else:
+                                push_cash([{"s": e["date"], "v": amt, "src": f"ثمن {a['name']}"}])
+                a["lots"], a["basis"] = _zk_clean(a["lots"]), _zk_clean(a["basis"])
+        elif t == "lend":
+            l = loans.get(e["l"])
+            if l:
+                if e.get("src") == "cash":
+                    lots = pop_cash(e["amt"])
+                elif e.get("src") == "asset":
+                    a = assets.get(e.get("a"))
+                    if a and a["qty"] > _ZK_TINY:
+                        f = min(1, e["qty"] / a["qty"])
+                        a["qty"] -= e["qty"]
+                        lots = _zk_take(a["lots"], f)
+                        a["lots"] = _zk_clean(a["lots"])
+                    else:
+                        lots = []
+                else:
+                    lots = [{"s": e["date"], "v": e["amt"]}]
+                l["lots"] += [{**x, "s": x["s"] or e["date"], "src": f"دين لي على {l['person']}"} for x in _zk_scale(lots, e["amt"])]
+                l["part"] += 1
+        elif t == "repaid":
+            l = loans.get(e["l"])
+            if l and l["part"] > _ZK_TINY:
+                f = min(1, e["part"] / l["part"])
+                l["part"] = max(0.0, l["part"] - e["part"])
+                taken = _zk_take(l["lots"], f)
+                l["lots"] = _zk_clean(l["lots"])
+                if l["tradeGood"]:
+                    back = _zk_scale(taken, e["amt"])
+                else:   # قرض حسن أو دين متعثر: عن سنة واحدة عند القبض، أو يُكمل حول أصله
+                    total = _zk_sum(taken) or e["amt"]
+                    k = e["amt"] / total
+                    young = [{**x, "v": x["v"] * k} for x in taken if e["date"] < add_hijri_years(x["s"], 1)]
+                    back = young + old_money_back(e["date"], e["amt"] - _zk_sum(young), f"ما قبضته من {l['person']}")
+                if e.get("dest") == "cash":
+                    push_cash(back)
+                elif e.get("dest") == "asset":
+                    a = assets.get(e.get("a"))
+                    if a:
+                        a["qty"] += e["qty"]
+                        a["lots"] += back
+        if i == len(evs) - 1 or evs[i + 1]["date"] != e["date"]:
+            end_of_day(e["date"])
+    cash = _zk_clean(st["cash"])
+
+    def first_anniv(l):   # أول تمام حول بعد آخر سجل
+        k = 0 if l.get("imm") else 1
+        a = add_hijri_years(l["s"], k)
+        while C and a <= C:
+            k += 1
+            a = add_hijri_years(l["s"], k)
+        return a
+
+    rows, notes, groups = [], [], [{"key": "cash", "label": "النقود في الحسابات", "lots": cash, "comp": "other"}]
+    for a in assets.values():
+        if a["qty"] <= _ZK_TINY and not a["lots"]:
+            continue
+        value = a["qty"] * unit_value(a)
+        if a["cls"]["mode"] == "pool":
+            groups.append({"key": f"a{a['id']}", "label": a["name"], "asset": a,
+                           "lots": [{**l, "s": l["s"] or a["first"] or D} for l in _zk_scale(a["lots"], value)],
+                           "comp": "gold" if a["kind"] == "ذهب" else "silver" if a["kind"] == "فضة" else "other",
+                           "grams": zakat_pure_grams(a, a["qty"]), "value": value})
+            if a["cls"].get("mufti") and a["cls"]["reason"] not in notes:
+                notes.append(a["cls"]["reason"])
+    for l in loans.values():
+        if l["dir"] != "lent" or l["remaining"] <= _ZK_TINY:
+            continue
+        if not l.get("zakatKind"):
+            missing.append({"type": "loan", "id": l["id"], "field": "kind", "text": f"الدين الذي لك على {l['person']}: قرض حسن أم دين تجارة؟"})
+        if not l.get("hope"):
+            missing.append({"type": "loan", "id": l["id"], "field": "hope", "text": f"الدين الذي لك على {l['person']}: مرجوّ السداد أم متعثر؟"})
+        if l["tradeGood"]:
+            deferred = bool(l.get("due")) and l["due"] > D
+            if deferred and l.get("zakatValue") is None:
+                missing.append({"type": "loan", "id": l["id"], "field": "value", "text": f"قيمة الدين المؤجل على {l['person']} لو بيع اليوم"})
+            value = (l["zakatValue"] if l.get("zakatValue") is not None else l["remaining"] * l["rateNow"]) if deferred \
+                else l["remaining"] * l["rateNow"]
+            groups.append({"key": f"l{l['id']}", "label": f"دين تجارة لي على {l['person']}{' (مؤجل، بقيمته الحالية)' if deferred else ''}",
+                           "lots": [{**x, "s": x["s"] or l["date"]} for x in _zk_scale(l["lots"], value)], "comp": "other"})
+    for a in assets.values():
+        if a["qty"] <= _ZK_TINY:
+            continue
+        if zakat_needs_purpose(a["kind"]) and not a.get("purpose"):
+            missing.append({"type": "asset", "id": a["id"], "field": "purpose", "text": f"ما الغرض من «{a['name']}»؟",
+                            "options": ZAKAT_PURPOSES[a["kind"]]})
+        if zakat_needs_purity(a["kind"]) and not a.get("purity") and a.get("purpose") != "wear_f":
+            missing.append({"type": "asset", "id": a["id"], "field": "purity",
+                            "text": f"عيار «{a['name']}»؟" if a["kind"] == "ذهب" else f"درجة نقاء «{a['name']}» (بالألف، مثل 925)؟"})
+        if zakat_needs_acquired(a["kind"]) and not a.get("acquired"):
+            missing.append({"type": "asset", "id": a["id"], "field": "acquired", "text": f"كيف تملكت «{a['name']}»؟",
+                            "options": ZAKAT_ACQUIRED})
+        if a["kind"] == "فضة" and a["cls"]["mode"] == "pool" and not sp and not any(m.get("metal") == "silver" for m in missing):
+            missing.append({"type": "price", "metal": "silver", "text": "سعر غرام الفضة الخالصة اليوم"})
+
+    P = {"gold": 0.0, "silver": 0.0, "other": 0.0}
+    all_parts = dict(P)
+    Pv = U = 0.0
+    upcoming = []
+    for g in groups:
+        total = _zk_sum(g["lots"])
+        by = {}
+        for l in g["lots"]:
+            an = first_anniv(l)
+            due = an <= D
+            covered = (not due) and bool(C) and l["s"] <= C
+            key = "due" if due else f"wait|{an}|{1 if covered else 0}"
+            b = by.setdefault(key, {"due": due, "anniv": an, "covered": covered, "v": 0.0, "srcs": []})
+            b["v"] += l["v"]
+            if l.get("src") and l["src"] not in b["srcs"]:
+                b["srcs"].append(l["src"])
+        for b in by.values():
+            share = b["v"] / total if total > _ZK_TINY else 0
+            comp = b["v"] if g["comp"] == "other" else g["grams"] * share
+            all_parts[g["comp"]] += comp
+            if b["due"]:
+                P[g["comp"]] += comp
+                Pv += b["v"]
+            else:
+                U += b["v"]
+                upcoming.append({"date": b["anniv"], "value": b["v"], "label": g["label"]})
+            if b["due"]:
+                reason = f"{g['asset']['cls']['reason']}، وحال عليه الحول" if g.get("asset") else \
+                    "نقود حال عليها الحول" if g["key"] == "cash" else "دين تجارة مرجوّ يُزكّى كل سنة"
+            elif b["covered"]:
+                reason = "زُكّي في سجل سابق، وحوله القادم"
+            elif g["key"] == "cash" and b["srcs"]:
+                reason = f"{'، '.join(b['srcs'][:2])}: لم يكتمل حوله، ويكتمل"
+            else:
+                reason = "لم يكتمل حوله، ويكتمل"
+            label = g["label"] + (f" ({_js_round(share * 100)}%)" if g["comp"] != "other" and share < 1 - _ZK_EPS else "")
+            rows.append({"label": label, "value": b["v"], "inc": b["due"], "reason": reason, "date": None if b["due"] else b["anniv"],
+                         "grams": g["grams"] * share if g["comp"] != "other" else None,
+                         "mufti": bool(g["asset"]["cls"].get("mufti")) if g.get("asset") else False})
+    aged = add_hijri_years(D, -1)
+    prop_offset, prop_rows = 0.0, []
+    for a in assets.values():
+        if a["cls"]["mode"] == "pool" or a["qty"] <= _ZK_TINY:
+            continue
+        value = a["qty"] * unit_value(a)
+        rows.append({"label": a["name"], "value": value, "inc": False, "reason": a["cls"]["reason"]})
+        if zakat_offsetable(a) and a["first"] and a["first"] <= aged and value > _ZK_TINY:
+            prop_offset += value
+            prop_rows.append([a["name"], value])
+    op = inp.get("otherProperty")
+    if op and op.get("value", 0) > 0 and op.get("aged"):
+        prop_offset += op["value"]
+        prop_rows.append(["ممتلكات أخرى كتبتها", op["value"]])
+    recv_offset = 0.0
+    for l in loans.values():
+        if l["dir"] != "lent" or l["remaining"] <= _ZK_TINY or l["tradeGood"]:
+            continue
+        value, bad = l["remaining"] * l["rateNow"], l.get("hope") == "bad"
+        rows.append({"label": f"{'دين تجارة' if l.get('zakatKind') == 'trade' else 'قرض حسن'} لي على {l['person']}", "value": value,
+                     "inc": False, "reason": "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة" if bad
+                     else "قرض حسن: لا زكاة فيه حتى يُقبض، ثم عن سنة واحدة"})
+        if not bad and l.get("zakatKind"):
+            recv_offset += value
+    items = [x for x in standalone if x["date"] <= D and (not C or x["date"] > C)]
+    for x in items:
+        rows.append({"label": x["label"], "value": x["value"], "inc": True, "reason": "قُبض بعد سنة أو أكثر: يُزكّى عن سنة واحدة يوم قبضه",
+                     "date": x["date"], "standalone": True})
+
+    debt = sum(d["value"] for d in inp.get("debts") or [])
+    steps, left = [], debt
+    for label, avail in (("مال لم يحل حوله", U), ("ممتلكات غير زكوية مرّت عليها سنة", prop_offset),
+                         ("ديون مرجوّة لك خارج الوعاء", recv_offset)):
+        used = min(left, avail)
+        if debt > _ZK_TINY:
+            steps.append({"label": label, "avail": avail, "used": used})
+        left -= used
+    uncovered = max(0.0, left)
+    base = max(0.0, Pv - uncovered)
+    cut = min(uncovered, Pv)
+    B = dict(P)
+    for k, per in (("other", 1), ("silver", sp), ("gold", gp)):   # من النقود أولاً ثم الفضة ثم الذهب
+        if cut <= _ZK_TINY or not per:
+            continue
+        v = min(cut, B[k] * per)
+        B[k] -= v / per
+        cut -= v
+    parts = parts_of(B)
+    reached = parts >= 1 - _ZK_EPS and base > _ZK_TINY
+    pool_zakat = base * ZAKAT_RATE if reached else 0.0
+    items_zakat = sum(x["value"] * ZAKAT_RATE for x in items)
+    zakat = pool_zakat + items_zakat
+    upcoming.sort(key=lambda u: u["date"])
+    if missing:
+        verdict = {"type": "missing"}
+    elif zakat > _ZK_TINY:
+        verdict = {"type": "due", "amount": zakat}
+    elif parts_of(all_parts) < 1 - _ZK_EPS:
+        verdict = {"type": "below", "value": Pv + U}
+    elif Pv > _ZK_TINY and uncovered > _ZK_TINY:
+        verdict = {"type": "debt", "value": base}
+    elif upcoming:
+        verdict = {"type": "wait", "date": upcoming[0]["date"]}
+    else:
+        verdict = {"type": "none"}
+    return {"date": D, "goldPrice": gp, "silverPrice": sp, "nisab": nisab, "rate": ZAKAT_RATE, "verdict": verdict,
+            "zakat": zakat, "poolZakat": pool_zakat, "itemsZakat": items_zakat, "base": base, "completed": Pv,
+            "notCompleted": U, "parts": parts, "reached": reached, "debt": debt, "uncovered": uncovered, "steps": steps,
+            "propRows": prop_rows, "rows": rows, "upcoming": upcoming, "items": items, "missing": missing, "notes": notes}
+
 # ---------------------------------------------------------------- كتابة ملفات Excel (بدون مكتبات)
 def _col_letter(n):
     s, n = "", n + 1
@@ -1257,9 +1745,10 @@ class Database:
 
     # ------------------------------------------------ الدخل
     def add_income(self, d, amount, source, note, rid=None, acc=None):
-        self.conn.execute("INSERT INTO income(date, amount, source, note, recurring_id, account_id) "
-                          "VALUES (?,?,?,?,?,?)", (d, amount, source, note, rid, acc or self.default_account()))
+        cur = self.conn.execute("INSERT INTO income(date, amount, source, note, recurring_id, account_id) "
+                                "VALUES (?,?,?,?,?,?)", (d, amount, source, note, rid, acc or self.default_account()))
         self.conn.commit()
+        return cur.lastrowid
 
     def update_income(self, iid, d, amount, source, note, acc=None):
         self.conn.execute("UPDATE income SET date=?, amount=?, source=?, note=?, account_id=? WHERE id=?",
@@ -1773,3 +2262,176 @@ class Database:
             else:
                 pay += left
         return dict(cash=cash, invest=invest, receivable=recv, payable=pay, net=cash + invest + recv - pay)
+
+    # ------------------------------------------------ الزكاة (مثل نسخة الهاتف تماماً)
+    def zakat_json(self, key):
+        try:
+            return json.loads(self.get_setting(key, "") or "{}") or {}
+        except ValueError:
+            return {}
+
+    def zakat_prices(self):
+        """آخر سعر مكتوب مع تاريخه، وإلا من آخر سجل زكاة (الإعدادات لا تنتقل بالدمج)."""
+        num = lambda k: float(self.get_setting(k, "0") or 0)
+        gold, gd = num("zakat_gold_price"), self.get_setting("zakat_gold_date", "")
+        silver, sd = num("zakat_silver_price"), self.get_setting("zakat_silver_date", "")
+        r = self.conn.execute("SELECT gold_price, silver_price, date FROM zakat_records ORDER BY date DESC, id DESC LIMIT 1").fetchone()
+        if r and r[0] and (not gold or r[2] > gd):
+            gold, gd = r[0], r[2]
+        if r and r[1] and (not silver or r[2] > sd):
+            silver, sd = r[1], r[2]
+        return dict(gold=gold, goldDate=gd, silver=silver, silverDate=sd)
+
+    @staticmethod
+    def zakat_price_fresh(d, today=None):
+        today = today or date.today().isoformat()
+        return bool(d) and d <= today and (date.fromisoformat(today) - date.fromisoformat(d)).days <= ZAKAT_PRICE_DAYS
+
+    def zakat_input(self, D=None, any_price=False):
+        """يبني مدخلات zakat_compute مما سجّلته: الحسابات والدخل والمصروفات والتحويلات والأصول والديون."""
+        D = D or date.today().isoformat()
+        pr = self.zakat_prices()
+        accs = self.conn.execute("SELECT id, name, opening, opening_date, held_since FROM accounts ORDER BY id").fetchall()
+        od = {a[0]: a[3] for a in accs}
+        in_acc = lambda aid, d: aid is not None and aid in od and d >= od[aid]
+        q = lambda sql, *a: self.conn.execute(sql, a).fetchall()
+        ev = []
+        for d, amt, zk, src, aid in q("SELECT date, amount, zakat_kind, source, account_id FROM income"):
+            if in_acc(aid, d):
+                ev.append({"date": d, "t": "cash+", "amt": amt, "profit": zk == "profit", "src": src or "دخل"})
+        for d, amt, aid in q("SELECT date, amount, account_id FROM expenses"):
+            if in_acc(aid, d):
+                ev.append({"date": d, "t": "cash-", "amt": amt})
+        for d, amt, f, t in q("SELECT date, amount, from_id, to_id FROM transfers"):   # التحويل بين حساباتك لا يغيّر الحول
+            net = (amt if in_acc(t, d) else 0) - (amt if in_acc(f, d) else 0)
+            if net > 0:
+                ev.append({"date": d, "t": "cash+", "amt": net, "src": "تحويل"})
+            elif net < 0:
+                ev.append({"date": d, "t": "cash-", "amt": -net})
+        for d, typ, qty, amt, aid, asid in q("SELECT date, type, qty, amount, account_id, asset_id FROM asset_tx"):
+            ev.append({"date": d, "t": "abuy" if typ == "buy" else "asell", "a": asid, "qty": qty, "amt": amt, "cash": in_acc(aid, d)})
+        zl = {r[0]: r for r in q("SELECT id, zakat_kind, zakat_hope, zakat_value FROM loans")}
+        loans, debts = [], []
+        for l in self.loans():
+            lid, direction, person, d, amount, due, aid, _, paid, _, _, cur, rate, asid = l[:14]
+            rate_now, remaining, z = self.loan_rate_now(l), max(0.0, amount - paid), zl.get(lid, (None,) * 4)
+            if direction == "lent":
+                ev.append({"date": d, "t": "lend", "l": lid, "amt": amount * rate,
+                           "src": "cash" if in_acc(aid, d) else "asset" if asid else "none", "a": asid, "qty": amount})
+                loans.append({"id": lid, "dir": direction, "person": person, "date": d, "due": due or None, "remaining": remaining,
+                              "rateNow": rate_now, "zakatKind": z[1] or None, "hope": z[2] or None, "zakatValue": z[3]})
+            else:
+                if in_acc(aid, d):
+                    ev.append({"date": d, "t": "cash+", "amt": amount * rate, "src": f"قرض من {person}"})
+                elif asid:
+                    ev.append({"date": d, "t": "abuy", "a": asid, "qty": amount, "amt": amount * rate, "cash": False})
+                if remaining > 0.005:
+                    debts.append({"label": f"دين عليك لـ {person}", "value": remaining * rate_now})
+            for pd, pamt, pacc, prate, pasid in q("SELECT date, amount, account_id, rate, asset_id FROM loan_payments "
+                                                  "WHERE loan_id=? ORDER BY id", lid):
+                prate = prate if prate is not None else 1
+                if direction == "lent":
+                    ev.append({"date": pd, "t": "repaid", "l": lid, "amt": pamt * prate, "part": pamt / amount if amount else 1,
+                               "dest": "cash" if in_acc(pacc, pd) else "asset" if pasid else "none", "a": pasid, "qty": pamt})
+                elif in_acc(pacc, pd):
+                    ev.append({"date": pd, "t": "cash-", "amt": pamt * prate})
+                elif pasid:
+                    ev.append({"date": pd, "t": "aout", "a": pasid, "qty": pamt})
+        assets = []
+        for aid, name, kind, unit, purpose, purity, acquired in q(
+                "SELECT id, name, kind, unit, zakat_purpose, purity, acquired FROM assets"):
+            p = self.conn.execute("SELECT price FROM asset_prices WHERE asset_id=? ORDER BY date DESC, id DESC LIMIT 1", (aid,)).fetchone()
+            assets.append({"id": aid, "name": name, "kind": kind, "unit": unit, "purpose": purpose, "purity": purity,
+                           "acquired": acquired, "price": p[0] if p else None})
+        extra, other = self.zakat_json("zakat_extra"), self.zakat_json("zakat_other")
+        fresh = self.zakat_price_fresh
+        cov = self.conn.execute("SELECT MAX(date) FROM zakat_records WHERE date < ?", (D,)).fetchone()[0]
+        return {
+            "date": D, "goldPrice": pr["gold"] if any_price or fresh(pr["goldDate"], D) else 0,
+            "silverPrice": pr["silver"] if any_price or fresh(pr["silverDate"], D) else 0, "coveredUntil": cov,
+            "accounts": [{"id": a[0], "name": a[1], "opening": a[2], "openingDate": a[3], "heldSince": a[4] or None} for a in accs],
+            "assets": assets, "loans": loans, "debts": debts, "events": ev,
+            "extras": [{"amount": extra["amount"], "date": extra.get("date") or D}] if (extra.get("amount") or 0) > 0 else [],
+            "otherProperty": {"value": other["value"], "aged": bool(other.get("aged"))} if (other.get("value") or 0) > 0 else None,
+        }
+
+    def zakat_now(self, D=None, any_price=False):
+        return zakat_compute(self.zakat_input(D, any_price))
+
+    def zakat_category(self):
+        r = self.conn.execute("SELECT id FROM categories WHERE name=?", (ZAKAT_CATEGORY,)).fetchone()
+        if r:
+            return r[0]
+        cur = self.conn.execute("INSERT INTO categories(name, necessary) VALUES (?,1)", (ZAKAT_CATEGORY,))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def zakat_records(self):
+        """0 id، 1 التاريخ، 2 سعر الذهب، 3 سعر الفضة، 4 النصاب، 5 الوعاء، 6 الواجب، 7 التفاصيل، 8 المدفوع"""
+        return self.conn.execute(
+            "SELECT z.id, z.date, z.gold_price, z.silver_price, z.nisab, z.base, z.due, z.details, "
+            "COALESCE((SELECT SUM(amount) FROM expenses e WHERE e.zakat_id=z.id),0) FROM zakat_records z "
+            "ORDER BY z.date DESC, z.id DESC").fetchall()
+
+    def zakat_record(self, rid):
+        return next((r for r in self.zakat_records() if r[0] == rid), None)
+
+    def zakat_record_today(self, today=None):
+        return self.conn.execute("SELECT id, due FROM zakat_records WHERE date=? ORDER BY id DESC LIMIT 1",
+                                 (today or date.today().isoformat(),)).fetchone()
+
+    def zakat_paid(self, rid):
+        return self.conn.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE zakat_id=?", (rid,)).fetchone()[0]
+
+    def save_zakat_record(self, r, today=None):
+        """يحفظ حساب اليوم سجلاً (أو يحدّث سجل اليوم) ويعيد رقمه."""
+        today = today or date.today().isoformat()
+        details = json.dumps({"rows": [[x["label"], round(x["value"], 2), 1 if x["inc"] else 0, x["reason"]] for x in r["rows"]],
+                              "completed": r["completed"], "notCompleted": r["notCompleted"], "debt": r["debt"],
+                              "uncovered": r["uncovered"], "parts": r["parts"], "items": r["items"]}, ensure_ascii=False)
+        args = (r["goldPrice"], r["silverPrice"] or None, r["nisab"], r["base"], round(r["zakat"], 2), details)
+        rec = self.zakat_record_today(today)
+        if rec:
+            self.conn.execute("UPDATE zakat_records SET gold_price=?, silver_price=?, nisab=?, base=?, due=?, details=? WHERE id=?",
+                              args + (rec[0],))
+            rid = rec[0]
+        else:
+            rid = self.conn.execute("INSERT INTO zakat_records(date, gold_price, silver_price, nisab, base, due, details, note) "
+                                    "VALUES (?,?,?,?,?,?,?,'')", (today,) + args).lastrowid
+        self.conn.commit()
+        return rid
+
+    def add_zakat_payment(self, rid, d, amount, acc):
+        rec_date = self.conn.execute("SELECT date FROM zakat_records WHERE id=?", (rid,)).fetchone()[0]
+        self.conn.execute(
+            "INSERT INTO expenses(date, amount, category_id, sub_id, necessary, note, exceptional, project_id, account_id, zakat_id) "
+            "VALUES (?,?,?,NULL,1,?,0,NULL,?,?)", (d, amount, self.zakat_category(), f"زكاة {hijri_label_iso(rec_date)}", acc, rid))
+        self.conn.commit()
+
+    def delete_zakat_record(self, rid):
+        """تبقى دفعاته مصروفات عادية في تصنيف «زكاة وصدقات»."""
+        self.conn.execute("UPDATE expenses SET zakat_id=NULL WHERE zakat_id=?", (rid,))
+        self.conn.execute("DELETE FROM zakat_records WHERE id=?", (rid,))
+        self.conn.commit()
+
+    def zakat_answer(self, typ, rid, field, value):
+        """حفظ إجابة سؤال ناقص من أسئلة الحاسبة."""
+        col = {("asset", "purpose"): ("assets", "zakat_purpose"), ("asset", "purity"): ("assets", "purity"),
+               ("asset", "acquired"): ("assets", "acquired"), ("loan", "kind"): ("loans", "zakat_kind"),
+               ("loan", "hope"): ("loans", "zakat_hope"), ("loan", "value"): ("loans", "zakat_value"),
+               ("account", None): ("accounts", "held_since")}[(typ, field if typ != "account" else None)]
+        if typ == "account":   # تاريخ التملك لا يكون بعد تاريخ الرصيد الافتتاحي
+            od = self.conn.execute("SELECT opening_date FROM accounts WHERE id=?", (rid,)).fetchone()[0]
+            value = min(value, od)
+        self.conn.execute(f"UPDATE {col[0]} SET {col[1]}=? WHERE id=?", (value, rid))
+        self.conn.commit()
+
+    def zakat_fields(self, table, rid):
+        cols = {"accounts": "held_since", "assets": "zakat_purpose, purity, acquired",
+                "loans": "zakat_kind, zakat_hope, zakat_value", "income": "zakat_kind"}[table]
+        return self.conn.execute(f"SELECT {cols} FROM {table} WHERE id=?", (rid,)).fetchone()
+
+    def set_zakat_fields(self, table, rid, **kw):
+        if kw:
+            self.conn.execute(f"UPDATE {table} SET {', '.join(k + '=?' for k in kw)} WHERE id=?", (*kw.values(), rid))
+            self.conn.commit()

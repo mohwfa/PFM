@@ -46,7 +46,10 @@ jobs:
           gradle-version: "8.9"
 
       - name: اختبارات حاسبة الزكاة
-        run: node tests/zakat.test.js
+        # ZK_DUMP يعيد كتابة حالات المقارنة التي يختبر بها الكمبيوتر حسابه؛ إن تغيّرت فلم تُحدَّث مع zakat.js
+        run: |
+          ZK_DUMP=1 node tests/zakat.test.js
+          git diff --exit-code desktop/tests/zakat_cases.json || { echo "::error::حدّث desktop/tests/zakat_cases.json بالأمر: ZK_DUMP=1 node tests/zakat.test.js"; exit 1; }
 
       - name: نسخ ملفات التطبيق إلى داخل حزمة أندرويد
         run: |
