@@ -7,7 +7,6 @@
 
 import bisect
 import calendar
-import csv
 import hashlib
 import html
 import json
@@ -20,7 +19,6 @@ import sys
 import urllib.request
 import zipfile
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
 
@@ -256,10 +254,6 @@ def fetch_latest_release(timeout=8):
         return parse_release(json.load(r))
 
 
-def fetch_latest_build(timeout=8):
-    info = fetch_latest_release(timeout)
-    return info["build"] if info else None
-
 
 def installed_dir():
     """مجلد البرنامج إن كان مثبّتاً بملف التثبيت (بجانبه أداة إلغاء التثبيت)، وإلا None."""
@@ -417,10 +411,9 @@ _UQ_BITS = (
     "011010100101011101010010101101101001010101101011001010101101100101001101110010010101110101001010"
     "111010100101011011001010101011010101010101010110110010010111"
 )
-_UQ_STARTS = []
-for _bit in _UQ_BITS:
-    _UQ_STARTS.append((_UQ_STARTS[-1] + (30 if _prev == "1" else 29)) if _UQ_STARTS else _UQ_START.toordinal())
-    _prev = _bit
+_UQ_STARTS = [_UQ_START.toordinal()]
+for _bit in _UQ_BITS[:-1]:
+    _UQ_STARTS.append(_UQ_STARTS[-1] + (30 if _bit == "1" else 29))
 _UQ_END = _UQ_STARTS[-1] + (30 if _UQ_BITS[-1] == "1" else 29)
 
 

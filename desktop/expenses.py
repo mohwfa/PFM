@@ -676,7 +676,6 @@ class ExpensesApp(tk.Tk):
         self.bind_all("<Control-KeyPress>", self.on_ctrl_key)
         self.bind_all("<F5>", lambda e: self.on_tab_change())
         self.after(30000, self.watch_theme)
-        self.update_queue = []
         self.update_ready = None   # (رقم البناء، مسار ملف التثبيت) بعد تنزيله والتحقق منه
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(4000, self.check_updates)
@@ -1510,7 +1509,6 @@ class ExpensesApp(tk.Tk):
     def reload_projects_combo(self):
         rows = self.db.projects()
         self.proj_map = {r[1]: r[0] for r in rows}
-        self.proj_info = {r[0]: r for r in rows}
         values = [NONE_SUB] + [r[1] for r in rows if not r[4]]
         if self.v_proj.get() in self.proj_map and self.v_proj.get() not in values:
             values.append(self.v_proj.get())  # مشروع مغلق أثناء تعديل دفعة قديمة
@@ -2830,7 +2828,7 @@ class ExpensesApp(tk.Tk):
         self.refresh_projects()
         if budget:
             diff = budget - spent
-            self.toast(f"اكتمل المشروع — " + (f"وفّرت {self.money(diff)} من الميزانية" if diff >= 0
+            self.toast("اكتمل المشروع — " + (f"وفّرت {self.money(diff)} من الميزانية" if diff >= 0
                                                else f"تجاوزت الميزانية بـ {self.money(-diff)}"))
         else:
             self.toast("اكتمل المشروع")
@@ -3398,7 +3396,7 @@ class ExpensesApp(tk.Tk):
         g = h["unrealized"]
         self.sa_gain.configure(text=f"{'+' if g >= 0 else '−'}{fmt(abs(g))}",
                                foreground=C["success"] if g > 0 else C["danger"] if g < 0 else C["text"])
-        for key, d, op, q, amt, p, acc, onote in self.db.asset_ops(aid):
+        for key, d, op, q, amt, p, acc, _note in self.db.asset_ops(aid):
             iid = self.tree_aops.add((d, op, f"{q:g}" if q is not None else "—", fmt(p),
                                       fmt(amt) if amt is not None else "—", acc or "—"),
                                      tags=("in",) if op == "بيع" else ("sub",) if op == "تحديث السعر" else ())

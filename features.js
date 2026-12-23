@@ -37,7 +37,6 @@ const PERIOD_EXPR = {
 const g6 = n => String(+(+n).toPrecision(6));            // مثل ‎:g‎ في بايثون
 const loanAmountText = (a, cur) => cur ? `${fmt(a)} ${cur}` : fmt(a);
 const moneyTxt = n => { const c = getSetting("currency", ""); return `${fmt(n)}${c ? " " + c : ""}`; };
-const MONTHS_SHORT = m => MONTHS[m - 1];
 function addDays(iso, k) {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d) + k * 864e5).toISOString().slice(0, 10);

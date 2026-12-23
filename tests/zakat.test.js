@@ -128,8 +128,7 @@ r = compute(base({ events: [{ date: "2026-11-01", t: "cash+", amt: 5000, profit:
 check("ربح التجارة يتبع حول أصله", near(r.base, 152180) && near(r.notCompleted, 0), `${r.base} ${r.notCompleted}`);
 
 // السجل السابق يغطي ما زُكّي
-r = compute(base({ coveredUntil: addHijriYears(D, 0) === D ? "2026-12-01" : "2026-12-01" }));
-const rCovered = r;
+r = compute(base({ coveredUntil: "2026-12-01" }));
 check("سجل سابق قبل أيام: لا زكاة الآن حتى الحول القادم", near(r.zakat, 0) && r.verdict.type === "wait", JSON.stringify(r.verdict));
 
 // قرض حسن يعود قبل سنة: يُكمل حول أصله

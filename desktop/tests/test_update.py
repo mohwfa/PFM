@@ -42,7 +42,7 @@ class Update(unittest.TestCase):
             json.dump(self.release, f)
         os.environ["PFM_UPDATE_FEED"] = Path(feed).as_uri()
         info = P.fetch_latest_release()
-        self.assertEqual(P.fetch_latest_build(), 25)
+        self.assertEqual(P.fetch_latest_release()["build"], 25)
         folder = os.path.join(self.dir, "updates")
         os.makedirs(folder)
         open(os.path.join(folder, "PFM-Setup-20.exe"), "wb").close()   # تحديث قديم يُحذف
