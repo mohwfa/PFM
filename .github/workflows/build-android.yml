@@ -173,6 +173,20 @@ jobs:
             (الملفان `PFM-Web.zip` و`web-bundle.json` يستخدمهما التطبيق للتحديث التلقائي، ولا حاجة لتنزيلهما.)
             **نقل بياناتك من نسخة المتصفح:** صدّر نسخة احتياطية من نسخة المتصفح (المزيد ← الإعدادات ← تصدير)، ثم استوردها في التطبيق.
 
+      # رابط ثابت لا يتغير لآخر نسخة من التطبيق:
+      # https://github.com/<المستودع>/releases/download/android-app/PFM-Android.apk
+      # (اسم android-app ليس رقماً، فلا يراه التحديث التلقائي في التطبيق ولا خطوة حذف الإصدارات القديمة)
+      - name: تحديث الرابط الثابت لتطبيق أندرويد
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view android-app --repo $GITHUB_REPOSITORY >/dev/null 2>&1; then
+            gh release create android-app --repo $GITHUB_REPOSITORY --target $GITHUB_SHA --latest=false \
+              --title "تطبيق أندرويد — آخر نسخة (رابط ثابت)" \
+              --notes "هذا الإصدار يحمل دائماً آخر نسخة من تطبيق أندرويد، ويُستبدل ملفه تلقائياً مع كل إصدار جديد. رابط التنزيل الثابت: https://github.com/$GITHUB_REPOSITORY/releases/download/android-app/PFM-Android.apk"
+          fi
+          gh release upload android-app out/PFM-Android.apk --repo $GITHUB_REPOSITORY --clobber
+
       - name: حذف إصدارات أندرويد القديمة (يبقى آخر 3)
         env:
           GH_TOKEN: ${{ github.token }}
