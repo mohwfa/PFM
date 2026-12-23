@@ -154,7 +154,9 @@ jobs:
           "نسخة احتياطية قبل التحديث: $($backups[0].Name)"
 
           # ---- «حدّث الآن»: التثبيت الصامت مع RELAUNCH=1 يعيد فتح البرنامج
-          Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/RELAUNCH=1" -Wait
+          # ‏-Wait في PowerShell ينتظر العمليات الفرعية أيضاً (والبرنامج المُعاد فتحه لا ينتهي)، فننتظر ملف التثبيت وحده
+          $inst = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/RELAUNCH=1" -PassThru
+          if (-not $inst.WaitForExit(120000)) { throw "لم ينتهِ التثبيت" }
           $back = $null
           for ($i = 0; $i -lt 30 -and -not $back; $i++) { Start-Sleep -Seconds 1; $back = Get-Process -Name PersonalFinance -ErrorAction SilentlyContinue }
           if (-not $back) { throw "لم يُفتح البرنامج بعد التحديث" }
