@@ -62,10 +62,10 @@ final class WebUpdater {
                 markBad(v);                      // جُرّبت سابقاً ولم تعمل: لا نعيد تجربتها
             } else {
                 chosen = dir;
-                prefs.edit().putInt("trying", v).apply();
+                prefs.edit().putInt("trying", v).commit();   // commit: يُكتب فوراً حتى لو أُغلق التطبيق بعده مباشرة
             }
         }
-        if (chosen == null && v != 0) prefs.edit().remove("installed").remove("min_native").apply();
+        if (chosen == null && v != 0) prefs.edit().remove("installed").remove("min_native").commit();   // commit: يُكتب فوراً حتى لو أُغلق التطبيق بعده مباشرة
         File[] all = root.listFiles();
         if (all != null) for (File f : all) if (!f.equals(chosen)) deleteTree(f);
         active = chosen;
@@ -79,7 +79,7 @@ final class WebUpdater {
 
     /** الواجهة أبلغت أنها اشتغلت بنجاح. */
     void confirm() {
-        if (active != null) prefs.edit().putInt("ok", activeVersion).apply();
+        if (active != null) prefs.edit().putInt("ok", activeVersion).commit();   // commit: يُكتب فوراً حتى لو أُغلق التطبيق بعده مباشرة
     }
 
     /** الواجهة الحالية لا تعمل: نتركها ونعود إلى المدمجة. */
@@ -90,7 +90,7 @@ final class WebUpdater {
     }
 
     private void markBad(int v) {
-        prefs.edit().putInt("bad", v).remove("installed").remove("min_native").remove("trying").apply();
+        prefs.edit().putInt("bad", v).remove("installed").remove("min_native").remove("trying").commit();   // commit: يُكتب فوراً حتى لو أُغلق التطبيق بعده مباشرة
     }
 
     /** ملف من الواجهة المنزّلة، أو null لاستخدام المدمج. */
@@ -188,7 +188,7 @@ final class WebUpdater {
         synchronized (this) {
             if (dest.exists() && !dest.equals(active)) deleteTree(dest);
             if (!tmp.renameTo(dest)) throw new IOException("rename");
-            prefs.edit().putInt("installed", v).putInt("min_native", meta.optInt("minNative")).apply();
+            prefs.edit().putInt("installed", v).putInt("min_native", meta.optInt("minNative")).commit();   // commit: يُكتب فوراً حتى لو أُغلق التطبيق بعده مباشرة
         }
     }
 
