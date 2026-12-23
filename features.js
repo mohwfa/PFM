@@ -57,46 +57,7 @@ function periodLabel(period, key) {
   return key;
 }
 
-/* ================================================================ التقويم الهجري (أم القرى) — مطابق لبرنامج الكمبيوتر */
-const HIJRI_MONTHS = ["محرم", "صفر", "ربيع الأول", "ربيع الآخر", "جمادى الأولى", "جمادى الآخرة",
-  "رجب", "شعبان", "رمضان", "شوال", "ذو القعدة", "ذو الحجة"];
-const UQ_FIRST_YEAR = 1440;
-// أطوال الأشهر من محرم 1440 إلى ذي الحجة 1500 (1 = 30 يوماً، 0 = 29 يوماً)
-const UQ_BITS =
-  "010111010100101011011010010101011010101010101011010110010101011101001001011101100100101110101010" +
-  "010110110101001010110110101001010110110100101010111010010101011100101010011101010101001101011010" +
-  "100101011101010010011011101001001101110100100110110101010011010110101010101010101101010010110110" +
-  "101001010111010100100111101010010101101101001010101101010101001101101100100110101110010010110110" +
-  "101010010110101101001010110110100101010111010010010111011001001011011100100101101101010010101101" +
-  "011001010101011011010010101101101001001101110100100110110110010011010111001010101011010101001011" +
-  "011010100101011101010010101101101001010101101011001010101101100101001101110010010101110101001010" +
-  "111010100101011011001010101011010101010101010110110010010111";
-const ordOf = iso => { const [y, m, d] = iso.split("-").map(Number); return Date.UTC(y, m - 1, d) / 864e5 + 719163; };
-const isoOfOrd = o => new Date((o - 719163) * 864e5).toISOString().slice(0, 10);
-const UQ_STARTS = [];
-for (let i = 0; i < UQ_BITS.length; i++)
-  UQ_STARTS.push(i ? UQ_STARTS[i - 1] + (UQ_BITS[i - 1] === "1" ? 30 : 29) : ordOf("2018-09-11"));
-const UQ_END = UQ_STARTS[UQ_STARTS.length - 1] + (UQ_BITS[UQ_BITS.length - 1] === "1" ? 30 : 29);
-const tabularJd = (y, m, d) => d + Math.ceil(29.5 * (m - 1)) + (y - 1) * 354 + Math.floor((3 + 11 * y) / 30) + 1948439;
-function hijriFrom(iso) {
-  const o = ordOf(iso);
-  if (UQ_STARTS[0] <= o && o < UQ_END) {
-    let lo = 0, hi = UQ_STARTS.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (UQ_STARTS[mid] <= o) lo = mid + 1; else hi = mid; }
-    const i = lo - 1;
-    return [UQ_FIRST_YEAR + Math.floor(i / 12), i % 12 + 1, o - UQ_STARTS[i] + 1];
-  }
-  const jd = o + 1721425;
-  const y = Math.floor((30 * (jd - 1948440) + 10646) / 10631);
-  const m = Math.min(12, Math.ceil((jd - (29 + tabularJd(y, 1, 1))) / 29.5) + 1);
-  return [y, m, jd - tabularJd(y, m, 1) + 1];
-}
-function hijriTo(y, m, d) {
-  const i = (y - UQ_FIRST_YEAR) * 12 + (m - 1);
-  if (i >= 0 && i < UQ_STARTS.length) return isoOfOrd(UQ_STARTS[i] + d - 1);
-  return isoOfOrd(tabularJd(y, m, d) - 1721425);
-}
-const hijriLabel = iso => { const [y, m, d] = hijriFrom(iso); return `${d} ${HIJRI_MONTHS[m - 1]} ${y} هـ`; };
+/* التقويم الهجري (أم القرى) في zakat.js */
 function todayLabel() {
   const t = todayISO(), [y, m, d] = t.split("-").map(Number);
   return `${WEEKDAYS[new Date(y, m - 1, d).getDay()]} ${d} ${MONTHS[m - 1]} ${y} م • ${hijriLabel(t)}`;
@@ -138,10 +99,6 @@ function nextZakatDates(today) {
     if (end >= today && !seen.has(kind)) { seen.add(kind); res.push([ZAKAT_SHORT[kind] || title, start]); }
   }
   return res;
-}
-function zakatEstimate() {
-  const w = netWorth();
-  return Math.max(0, w.cash) + w.invest + w.recv - w.pay;
 }
 
 /* ================================================================ منطق البيانات (منقول من برنامج الكمبيوتر) */
@@ -535,7 +492,7 @@ const SUB_PAGES = {
   cats: { title: "التصنيفات والميزانيات", icon: "🏷️", render: () => renderCats(), desc: "التصنيفات وأصنافها وميزانية كل تصنيف" },
   rec: { title: "العمليات المتكررة", icon: "🔁", render: () => renderRec(), desc: "الراتب والإيجار والأقساط — تُسجَّل تلقائياً كل شهر" },
   proj: { title: "المشاريع", icon: "🏗️", render: () => renderProj(), desc: "بناء، تجهيز، سفر... بميزانية مستقلة" },
-  zakat: { title: "الزكاة والصدقة", icon: "🤲", render: () => renderZakat(), desc: "تقدير الزكاة ومواعيد التذكير" },
+  zakat: { title: "الزكاة والصدقة", icon: "🤲", render: () => renderZakat(), desc: "حاسبة الزكاة على المذهب المالكي، والسجل والتذكير" },
   settings: { title: "الإعدادات", icon: "⚙️", render: () => renderSettings(), desc: "العملة والميزانية والنسخ الاحتياطي والأمان" },
 };
 function renderMore() {
@@ -919,33 +876,360 @@ function projectExport(id) {
 }
 
 /* ---------- الزكاة والصدقة */
+/* ================================================================ حاسبة الزكاة: من بيانات التطبيق إلى zakat.js */
+const ZK_PRICE_DAYS = 7, ZK_CATEGORY = "زكاة وصدقات";
+const ZK_DISCLAIMER = "حساب استرشادي على المذهب المالكي، واسأل مفتيًا في حالتك.";
+const ZK_LOAN_KINDS = [["qard", "قرض حسن"], ["trade", "دين تجارة"]];
+const ZK_HOPE = [["good", "مرجوّ السداد"], ["bad", "متعثر"]];
+const GOLD_KARATS = [24, 22, 21, 18], SILVER_PURITY = [999, 925, 900, 800];
+const zkLabel = (list, k) => (list.find(x => x[0] === k) || [, ""])[1];
+const bothDates = d => `${hijriLabel(d)} (${d})`;
+// آخر سعر مكتوب مع تاريخه، وإلا من آخر سجل زكاة (الإعدادات لا تنتقل بالدمج)
+function zakatPrices() {
+  let gold = +getSetting("zakat_gold_price", 0), goldDate = getSetting("zakat_gold_date", "");
+  let silver = +getSetting("zakat_silver_price", 0), silverDate = getSetting("zakat_silver_date", "");
+  const r = q1("SELECT gold_price, silver_price, date FROM zakat_records ORDER BY date DESC, id DESC LIMIT 1");
+  if (r && r[0] && (!gold || r[2] > goldDate)) { gold = r[0]; goldDate = r[2]; }
+  if (r && r[1] && (!silver || r[2] > silverDate)) { silver = r[1]; silverDate = r[2]; }
+  return { gold, goldDate, silver, silverDate };
+}
+const priceFresh = d => !!d && d <= todayISO() && daysBetween(d, todayISO()) <= ZK_PRICE_DAYS;
+const zkJson = (k, def) => { try { return JSON.parse(getSetting(k, "")) || def; } catch (e) { return def; } };
+
+function zakatInput(D = todayISO(), anyPrice = false) {
+  const pr = zakatPrices(), accs = accounts(), odOf = new Map(accs.map(a => [a.id, a.od]));
+  const inAcc = (aid, d) => aid != null && odOf.has(aid) && d >= odOf.get(aid);
+  const ev = [];
+  for (const [d, amt, zk, src, aid] of q("SELECT date, amount, zakat_kind, source, account_id FROM income"))
+    if (inAcc(aid, d)) ev.push({ date: d, t: "cash+", amt, profit: zk === "profit", src: src || "دخل" });
+  for (const [d, amt, aid] of q("SELECT date, amount, account_id FROM expenses")) if (inAcc(aid, d)) ev.push({ date: d, t: "cash-", amt });
+  for (const [d, amt, f, t] of q("SELECT date, amount, from_id, to_id FROM transfers")) {   // التحويل بين حساباتك لا يغيّر الحول
+    const net = (inAcc(t, d) ? amt : 0) - (inAcc(f, d) ? amt : 0);
+    if (net > 0) ev.push({ date: d, t: "cash+", amt: net, src: "تحويل" }); else if (net < 0) ev.push({ date: d, t: "cash-", amt: -net });
+  }
+  for (const [d, typ, qty, amt, aid, asid] of q("SELECT date, type, qty, amount, account_id, asset_id FROM asset_tx"))
+    ev.push({ date: d, t: typ === "buy" ? "abuy" : "asell", a: asid, qty, amt, cash: inAcc(aid, d) });
+  const zl = new Map(q("SELECT id, zakat_kind, zakat_hope, zakat_value FROM loans").map(r => [r[0], r]));
+  const loans = [], debts = [];
+  for (const l of loansList()) {
+    const [id, dir, person, date, amount, due, aid, , paid, , , cur, rate, asid] = l, rateNow = loanRateNow(id, cur, rate);
+    const remaining = Math.max(0, amount - paid), z = zl.get(id) || [];
+    if (dir === "lent") {
+      ev.push({ date, t: "lend", l: id, amt: amount * rate, src: inAcc(aid, date) ? "cash" : asid ? "asset" : "none", a: asid, qty: amount });
+      loans.push({ id, dir, person, date, due, remaining, rateNow, zakatKind: z[1] || null, hope: z[2] || null, zakatValue: z[3] ?? null });
+    } else {
+      if (inAcc(aid, date)) ev.push({ date, t: "cash+", amt: amount * rate, src: `قرض من ${person}` });
+      else if (asid) ev.push({ date, t: "abuy", a: asid, qty: amount, amt: amount * rate, cash: false });
+      if (remaining > 0.005) debts.push({ label: `دين عليك لـ ${person}`, value: remaining * rateNow });
+    }
+    for (const [pd, pamt, pacc, prate, pasid] of q("SELECT date, amount, account_id, rate, asset_id FROM loan_payments WHERE loan_id=?", [id])) {
+      if (dir === "lent") ev.push({ date: pd, t: "repaid", l: id, amt: pamt * prate, part: amount ? pamt / amount : 1,
+        dest: inAcc(pacc, pd) ? "cash" : pasid ? "asset" : "none", a: pasid, qty: pamt });
+      else if (inAcc(pacc, pd)) ev.push({ date: pd, t: "cash-", amt: pamt * prate });
+      else if (pasid) ev.push({ date: pd, t: "aout", a: pasid, qty: pamt });
+    }
+  }
+  const assets = q("SELECT id, name, kind, unit, zakat_purpose, purity, acquired FROM assets").map(([id, name, kind, unit, purpose, purity, acquired]) =>
+    ({ id, name, kind, unit, purpose, purity, acquired,
+      price: val("SELECT price FROM asset_prices WHERE asset_id=? ORDER BY date DESC, id DESC LIMIT 1", [id]) }));
+  const extra = zkJson("zakat_extra", {}), other = zkJson("zakat_other", {});
+  return {
+    date: D, goldPrice: anyPrice || priceFresh(pr.goldDate) ? pr.gold : 0, silverPrice: anyPrice || priceFresh(pr.silverDate) ? pr.silver : 0,
+    coveredUntil: val("SELECT MAX(date) FROM zakat_records WHERE date < ?", [D]),
+    accounts: accs.map(a => ({ id: a.id, name: a.name, opening: a.opening, openingDate: a.od, heldSince: a.held || null })),
+    assets, loans, debts, events: ev,
+    extras: extra.amount > 0 ? [{ amount: extra.amount, date: extra.date || D }] : [],
+    otherProperty: other.value > 0 ? { value: other.value, aged: !!other.aged } : null,
+  };
+}
+const zakatNow = () => Zakat.compute(zakatInput());
+const zkRecordToday = () => q1("SELECT id, due FROM zakat_records WHERE date=? ORDER BY id DESC LIMIT 1", [todayISO()]);
+const zkPaid = rid => val("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE zakat_id=?", [rid]) || 0;
+
+// الحكم بجملة واضحة: [العنوان، المبلغ أو التاريخ، السبب]
+function zakatVerdict(r) {
+  const v = r.verdict;
+  if (v.type === "missing") return ["أكمل المعلومات أولاً", `${r.missing.length} ${r.missing.length > 2 && r.missing.length < 11 ? "أسئلة" : "سؤال"}`, "نحتاج بعض المعلومات لنحسب زكاتك بدقة."];
+  if (v.type === "due") return ["زكاتك الآن", money(v.amount), r.items.length && r.poolZakat > 0
+    ? `2.5% من وعاء ${fmt(r.base)}، ومعها زكاة ما قبضته بعد سنين` : r.items.length ? "زكاة ما قبضته بعد سنة أو أكثر، عن سنة واحدة" : `2.5% من وعاء ${fmt(r.base)} حال عليه الحول`];
+  if (v.type === "below") return ["لا زكاة عليك الآن", "", `مالك الزكوي (${fmt(v.value)}) دون النصاب (${fmt(r.nisab)}).`];
+  if (v.type === "debt") return ["لا زكاة عليك الآن", "", `ديونك التي لا يقابلها شيء (${fmt(r.uncovered)}) تُخصم، فيبقى ${fmt(v.value)} وهو دون النصاب.`];
+  if (v.type === "wait") return ["يكتمل الحول يوم", hijriLabel(v.date), `${v.date} م${r.notCompleted ? ` — على ${fmt(r.upcoming[0].value)}` : ""}`];
+  const C = val("SELECT MAX(date) FROM zakat_records");
+  return ["لا زكاة عليك الآن", "", C ? `أخرجت زكاة الحول الماضي في ${C}.` : "لا يوجد مال زكوي مسجل."];
+}
+
 function renderZakat() {
-  const on = getSetting("zakat_reminder", "1") === "1", base = zakatEstimate();
-  return `<div class="card hero" style="background:linear-gradient(135deg,#047857,#0d9488)"><div class="label">${todayLabel()}</div>
-      <div class="big" style="font-size:24px">${base > 0 ? money(base * 0.025) : "—"}</div>
-      <div class="label">${base > 0 ? `تقدير مبدئي: 2.5% من أموالك الحالية (${fmt(base)})` : "لا توجد أموال مسجلة لتقدير الزكاة"}</div></div>
-    <p class="muted" style="margin:0 2px 12px">تقدير تقريبي فقط: الزكاة تجب في المال الذي بلغ النصاب وحال عليه الحول، وتختلف أحكام بعض الأموال كالأرض والديون، فاستشر أهل العلم.<br>
-      الأموال = أرصدة الحسابات (إن كانت موجبة) + الاستثمارات + ما لك عند الآخرين − ما عليك.</p>
+  const on = getSetting("zakat_reminder", "1") === "1", r = zakatNow(), [title, big, why] = zakatVerdict(r), pr = zakatPrices();
+  const rec = zkRecordToday(), due = r.verdict.type === "due";
+  let hero = `<div class="card hero" style="background:linear-gradient(135deg,#047857,#0d9488)"><div class="label">${todayLabel()}</div>
+      <div class="label" style="margin-top:6px;font-size:14px;opacity:1">${title}</div>
+      ${big ? `<div class="big" style="font-size:${r.verdict.type === "wait" ? 22 : 26}px">${big}</div>` : ""}<div class="label">${esc(why)}</div>`;
+  if (rec) { const paid = zkPaid(rec[0]); hero += `<div class="label" style="margin-top:6px">سُجّلت اليوم: المدفوع ${fmt(paid)} من ${fmt(rec[1])}${paid >= rec[1] - 0.005 ? " ✓" : ""}</div>`; }
+  hero += "</div>";
+  const priceLine = pr.gold ? `غرام الذهب ${fmt(pr.gold)} بتاريخ ${pr.goldDate}${priceFresh(pr.goldDate) ? "" : " — <b class='danger'>قديم، حدّثه</b>"}` : "لم تكتب سعر الذهب بعد";
+  const missingCard = r.missing.length ? `<div class="note-box"><b>ينقصنا ${r.missing.length} من المعلومات</b>
+      ${r.missing.slice(0, 3).map(m => esc(m.text)).join("<br>")}${r.missing.length > 3 ? "<br>…" : ""}
+      <button class="btn primary" data-act="zk-missing" style="margin-top:8px">أكمل المعلومات</button></div>` : "";
+  const rows = r.rows.length ? `<div class="card"><h3>تفاصيل الحساب</h3>${zkRowsHtml(r)}</div>` : "";
+  const parts = r.nisab ? `<div class="card"><h3>النصاب</h3>
+      <div class="acc"><div class="n">النصاب: 85 غ ذهب × ${fmt(r.goldPrice)}</div><div class="b">${N(r.nisab)}</div></div>
+      <div class="acc"><div class="n">ما حال حوله</div><div class="b">${N(r.completed)}</div></div>
+      ${r.notCompleted ? `<div class="acc"><div class="n">لم يكتمل حوله</div><div class="b">${N(r.notCompleted)}</div></div>` : ""}
+      ${r.debt ? zkDebtHtml(r) : ""}
+      <div class="acc"><div class="n">الوعاء بعد الديون</div><div class="b">${N(r.base)}</div></div>
+      <div class="acc"><div class="k">مجموع الأجزاء (ذهب ÷ 85 + فضة ÷ 595 + نقود ÷ النصاب)</div><div class="b ${r.reached ? "success" : ""}">${r.parts.toFixed(3)}${r.reached ? " ✓" : ""}</div></div></div>` : "";
+  const upcoming = r.upcoming.length ? `<div class="card"><h3>لم يكتمل حوله بعد</h3>${r.upcoming.slice(0, 8).map(u => `<div class="acc"><div><div class="n">${esc(u.label)}</div>
+      <div class="k">يكتمل ${bothDates(u.date)}</div></div><div class="b">${N(u.value)}</div></div>`).join("")}</div>` : "";
+  const notes = r.notes.length ? `<div class="note-box"><b>اسأل مفتيًا</b>${r.notes.map(esc).join("<br>")}</div>` : "";
+  const recs = q("SELECT id, date, due FROM zakat_records ORDER BY date DESC, id DESC LIMIT 5");
+  const hist = `<div class="card"><h3>سجل الزكاة <span><a href="#" data-act="zk-history">الكل ‹</a></span></h3>${recs.length ? recs.map(zkRecRow).join("")
+      : `<p class="muted" style="margin:0">لم تسجّل إخراج زكاة بعد.</p>`}</div>`;
+  return hero + missingCard + `<p class="muted" style="margin:0 2px 10px">${priceLine}</p>
+    <div class="btn-row"><button class="btn primary" data-act="zk-calc">🧮 احسب / حدّث الأسعار</button>
+      ${due || rec ? `<button class="btn primary" data-act="zk-record">🤲 سجّل إخراج الزكاة</button>` : ""}</div>
+    ${notes}${rows}${parts}${upcoming}${hist}
+    ${exportBtn("zakat")}
     <div class="card"><label class="switch" style="padding-top:0">تفعيل تنبيه الزكاة والصدقة<input type="checkbox" id="zk-on" ${on ? "checked" : ""}></label>
-      <p class="muted" style="margin:0">يظهر التنبيه مرة واحدة في كل مناسبة: بداية رمضان، وليلة 27، والعشر من ذي الحجة، ونهاية السنة الهجرية والميلادية.</p></div>
-    <div class="card"><h3>المواعيد القادمة</h3>${nextZakatDates(todayISO()).map(([n, d]) => `<div class="acc"><div class="n">${n}</div>
+      <p class="muted" style="margin:0">يظهر التنبيه مرة واحدة في كل مناسبة: يوم اكتمال الحول، وبداية رمضان، وليلة 27، والعشر من ذي الحجة، ونهاية السنة الهجرية والميلادية.</p></div>
+    <div class="card"><h3>المواعيد القادمة</h3>${zkNextDates(r).map(([n, d]) => `<div class="acc"><div class="n">${n}</div>
       <div class="k">${d} • ${hijriLabel(d)}</div></div>`).join("")}</div>
-    <button class="btn" data-act="zk-test">عرض تنبيه تجريبي</button>`;
+    <button class="btn" data-act="zk-test">عرض تنبيه تجريبي</button>
+    <p class="muted" style="margin:12px 2px 0;text-align:center"><b>${ZK_DISCLAIMER}</b></p>`;
+}
+function zkNextDates(r) {
+  const out = nextZakatDates(todayISO());
+  const next = r.upcoming[0];
+  if (next) out.unshift(["اكتمال حول مالك", next.date]);
+  return out.sort((a, b) => (a[1] < b[1] ? -1 : 1));
+}
+function zkRowsHtml(r) {
+  return `<div class="zk-rows">${r.rows.map(x => `<div class="zk-row ${x.inc ? "in" : "out"}"><span class="m">${x.inc ? "✓" : "✗"}</span>
+      <div class="body"><div class="t">${esc(x.label)}${x.grams != null ? ` <span class="muted">(${g6(x.grams)} غ خالص)</span>` : ""}</div>
+      <div class="s">${esc(x.reason)}${x.date ? ` ${x.standalone ? "" : ""}${bothDates(x.date)}` : ""}${x.mufti ? " • اسأل مفتيًا" : ""}</div></div>
+      <div class="a">${N(x.value)}</div></div>`).join("")}</div>`;
+}
+function zkDebtHtml(r) {
+  return `<div class="acc"><div class="n">ديون عليك</div><div class="b danger">${N(r.debt)}</div></div>
+    ${r.steps.filter(s => s.used > 0.005).map(s => `<div class="acc"><div class="k">يقابلها: ${esc(s.label)}</div><div class="b">${N(s.used)}</div></div>`).join("")}
+    <div class="acc"><div class="k">الباقي بلا مقابل يُخصم من الوعاء</div><div class="b ${r.uncovered > 0.005 ? "danger" : ""}">${N(r.uncovered)}</div></div>`;
+}
+function zkRecRow([id, d, due]) {
+  const paid = zkPaid(id), done = paid >= due - 0.005;
+  return `<button class="tx" data-act="zk-rec" data-id="${id}"><div class="ic">🤲</div><div class="body"><div class="t">${hijriLabel(d)}</div>
+    <div class="s">${d} • المدفوع ${fmt(paid)}${done ? " ✓" : ` • الباقي ${fmt(due - paid)}`}</div></div><div class="a">${N(due)}</div></button>`;
+}
+
+/* ---------- الحاسبة: الأسعار، ومال غير مسجل، وممتلكات تقابل الدين */
+function openZakatCalc() {
+  const pr = zakatPrices(), extra = zkJson("zakat_extra", {}), other = zkJson("zakat_other", {});
+  const hasSilver = val("SELECT 1 FROM assets WHERE kind='فضة' LIMIT 1");
+  sheet(`${sheetHead("حاسبة الزكاة")}
+    <p class="muted" style="margin-top:0">نستخدم ما سجّلته في التطبيق (الحسابات، والدخل، والأصول، والديون). اكتب هنا ما ينقص فقط.</p>
+    <div class="two"><div><div class="lbl" style="margin-top:0">سعر غرام الذهب عيار 24 اليوم</div><input id="zc-gold" inputmode="decimal" value="${pr.gold ? g6(pr.gold) : ""}" placeholder="مثال: 1359"></div>
+      <div><div class="lbl" style="margin-top:0">سعر غرام الفضة الخالصة${hasSilver ? "" : " (اختياري)"}</div><input id="zc-silver" inputmode="decimal" value="${pr.silver ? g6(pr.silver) : ""}" placeholder="0"></div></div>
+    <p class="muted" style="font-size:12px">${pr.gold ? `آخر سعر للذهب كتبته: ${fmt(pr.gold)} بتاريخ ${pr.goldDate}. ` : ""}السعر يُقبل إذا كان عمره ${ZK_PRICE_DAYS} أيام أو أقل.</p>
+    <div class="lbl">مال غير مسجل في التطبيق (اختياري)</div>
+    <div class="two"><input id="zc-extra" inputmode="decimal" value="${extra.amount ? g6(extra.amount) : ""}" placeholder="المبلغ">
+      <input id="zc-extra-date" type="date" value="${extra.date || ""}" title="تاريخ تملكه"></div>
+    <p class="muted" style="font-size:12px">مثل نقد في البيت لم تسجله. التاريخ: منذ متى تملكه.</p>
+    <div class="lbl">ممتلكات أخرى تقابل الدين (اختياري)</div><input id="zc-other" inputmode="decimal" value="${other.value ? g6(other.value) : ""}" placeholder="قيمتها" style="width:100%">
+    <label class="switch">مرّت عليها سنة، وتُباع لسداد الدين<input type="checkbox" id="zc-aged" ${other.aged ? "checked" : ""}></label>
+    <p class="muted" style="font-size:12px">مثل سيارة زائدة عن الحاجة. لا تكتب بيت السكن ولا حلي اللبس.</p>
+    <button class="btn primary" data-act="zk-calc-save">احسب</button>`);
+}
+async function saveZakatCalc() {
+  const today = todayISO(), gold = parseAmount($("#zc-gold").value), silver = parseAmount($("#zc-silver").value);
+  if (!gold) return toast("اكتب سعر غرام الذهب عيار 24 اليوم", true);
+  const pr = zakatPrices();
+  if (Math.abs(gold - pr.gold) > 1e-9 || !priceFresh(pr.goldDate) || getSetting("zakat_gold_date") !== today) { setSetting("zakat_gold_price", gold); setSetting("zakat_gold_date", today); }
+  if (silver) { setSetting("zakat_silver_price", silver); setSetting("zakat_silver_date", today); }
+  const ea = parseAmount($("#zc-extra").value), ed = $("#zc-extra-date").value;
+  if (ea && ed && !validDate(ed)) return toast("صيغة التاريخ غير صحيحة", true);
+  if (ea && ed > today) return toast("تاريخ التملك لا يكون بعد اليوم", true);
+  setSetting("zakat_extra", ea ? JSON.stringify({ amount: ea, date: ed || today }) : "");
+  const ov = parseAmount($("#zc-other").value);
+  setSetting("zakat_other", ov ? JSON.stringify({ value: ov, aged: $("#zc-aged").checked }) : "");
+  await persist(); closeSheet(); render();
+  const r = zakatNow();
+  if (r.missing.length) openZakatMissing(); else toast("تم الحساب ✓");
+}
+
+/* ---------- الأسئلة الناقصة فقط */
+function openZakatMissing() {
+  const r = zakatNow();
+  if (!r.missing.length) { closeSheet(); render(); return toast("اكتملت المعلومات ✓"); }
+  const chips = (m, opts) => `<div class="chips">${opts.map(([k, l]) => `<button class="chip sm" data-act="zm-set" data-type="${m.type}" data-id="${m.id}" data-f="${m.field}" data-v="${k}">${esc(l)}</button>`).join("")}</div>`;
+  const item = m => {
+    let body = "";
+    if (m.type === "price") body = `<button class="chip sm" data-act="zk-calc">أدخل الأسعار ‹</button>`;
+    else if (m.type === "account") body = `<input type="date" id="zm-account-${m.id}" style="width:100%"><div class="muted" style="font-size:12px">الرصيد الافتتاحي ${fmt(m.amount)} — اكتب تاريخاً تقريبياً.</div>`;
+    else if (m.field === "purpose" || m.field === "acquired") body = chips(m, m.options);
+    else if (m.field === "purity") {
+      const kind = val("SELECT kind FROM assets WHERE id=?", [m.id]);
+      body = chips(m, (kind === "فضة" ? SILVER_PURITY : GOLD_KARATS).map(k => [k, kind === "فضة" ? `${k}‰` : `عيار ${k}`]));
+    } else if (m.field === "kind") body = chips(m, ZK_LOAN_KINDS);
+    else if (m.field === "hope") body = chips(m, ZK_HOPE);
+    else if (m.field === "value") body = `<input inputmode="decimal" id="zm-loan-${m.id}" placeholder="القيمة لو بيع اليوم" style="width:100%">`;
+    return `<div class="zk-q"><div class="t">${esc(m.text)}</div>${body}</div>`;
+  };
+  const hasInputs = r.missing.some(m => m.type === "account" || m.field === "value");
+  sheet(`${sheetHead("أكمل المعلومات")}
+    <p class="muted" style="margin-top:0">نسأل عن الناقص فقط، ولا نفترض شيئاً عن أموالك. اختر الإجابة وتُحفظ فوراً.</p>
+    ${r.missing.map(item).join("")}
+    ${hasInputs ? `<button class="btn primary" data-act="zm-save">حفظ التواريخ والقيم</button>` : ""}`);
+}
+function zmSaveInputs() {
+  let n = 0;
+  for (const el of document.querySelectorAll("[id^='zm-account-']")) {
+    const d = el.value, id = +el.id.split("-").pop();
+    if (!validDate(d)) continue;
+    const od = val("SELECT opening_date FROM accounts WHERE id=?", [id]);
+    run("UPDATE accounts SET held_since=? WHERE id=?", [d < od ? d : od, id]); n++;
+  }
+  for (const el of document.querySelectorAll("[id^='zm-loan-']")) {
+    const v = parseAmount(el.value);
+    if (v) { run("UPDATE loans SET zakat_value=? WHERE id=?", [v, +el.id.split("-").pop()]); n++; }
+  }
+  return n;
+}
+async function zakatAnswer(b) {
+  zmSaveInputs();
+  const { type, f } = b.dataset, id = +b.dataset.id, v = b.dataset.v;
+  if (type === "asset") run(`UPDATE assets SET ${{ purpose: "zakat_purpose", purity: "purity", acquired: "acquired" }[f]}=? WHERE id=?`, [f === "purity" ? +v : v, id]);
+  else if (type === "loan") run(`UPDATE loans SET ${{ kind: "zakat_kind", hope: "zakat_hope" }[f]}=? WHERE id=?`, [v, id]);
+  await persist(); render(); openZakatMissing();
+}
+
+/* ---------- تسجيل الإخراج (على أجزاء) والسجل */
+function zakatCategory() {
+  let id = val("SELECT id FROM categories WHERE name=?", [ZK_CATEGORY]);
+  if (!id) { run("INSERT INTO categories(name, necessary) VALUES (?,1)", [ZK_CATEGORY]); id = val("SELECT id FROM categories WHERE name=?", [ZK_CATEGORY]); }
+  return id;
+}
+async function recordZakat() {
+  const r = zakatNow(), today = todayISO(), rec = zkRecordToday();
+  if (r.verdict.type !== "due" && !rec) return toast("لا زكاة واجبة الآن لتسجيلها", true);
+  if (r.verdict.type === "due") {
+    const details = JSON.stringify({ rows: r.rows.map(x => [x.label, Math.round(x.value * 100) / 100, x.inc ? 1 : 0, x.reason]),
+      completed: r.completed, notCompleted: r.notCompleted, debt: r.debt, uncovered: r.uncovered, parts: r.parts, items: r.items });
+    const args = [r.goldPrice, r.silverPrice || null, r.nisab, r.base, Math.round(r.zakat * 100) / 100, details];
+    if (rec) run("UPDATE zakat_records SET gold_price=?, silver_price=?, nisab=?, base=?, due=?, details=? WHERE id=?", [...args, rec[0]]);
+    else run("INSERT INTO zakat_records(date, gold_price, silver_price, nisab, base, due, details, note) VALUES (?,?,?,?,?,?,?,'')", [today, ...args]);
+    await persist();
+  }
+  openZakatRecord((rec || zkRecordToday())[0]);
+}
+function openZakatRecord(id) {
+  const rec = q1("SELECT id, date, gold_price, silver_price, nisab, base, due, details FROM zakat_records WHERE id=?", [id]);
+  if (!rec) return closeSheet();
+  const [, d, gp, sp, nisab, base, due, details] = rec, paid = zkPaid(id), left = Math.max(0, due - paid);
+  const pays = q(`SELECT e.id, e.date, e.amount, COALESCE(a.name,'') FROM expenses e LEFT JOIN accounts a ON a.id=e.account_id WHERE e.zakat_id=? ORDER BY e.date, e.id`, [id]);
+  let rows = [];
+  try { rows = JSON.parse(details || "{}").rows || []; } catch (e) { }
+  sheet(`${sheetHead(`زكاة ${hijriLabel(d)}`)}
+    ${statGrid([["الواجب", N(due)], ["المدفوع", N(paid), paid >= due - 0.005 ? "success" : ""], ["الباقي", N(left), left > 0.005 ? "danger" : "success"],
+      ["الوعاء", N(base)], ["غرام الذهب", fmt(gp)], ["النصاب", N(nisab)]])}
+    <p class="muted">${d} م${sp ? ` • غرام الفضة ${fmt(sp)}` : ""}</p>
+    ${left > 0.005 ? `<div class="lbl">سجّل دفعة (يمكن الدفع على أجزاء)</div>
+      <div class="two"><div style="display:flex;gap:6px"><input id="zp-amount" inputmode="decimal" value="${g6(Math.round(left * 100) / 100)}" style="flex:1;min-width:0">
+        <button class="chip sm" data-act="zp-rest" data-v="${g6(Math.round(left * 100) / 100)}">الباقي</button></div><input id="zp-date" type="date" value="${todayISO()}"></div>
+      <div class="lbl">من حساب</div><select id="zp-acc" style="width:100%">${accounts().map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}</select>
+      <p class="muted" style="font-size:12px">تُسجَّل مصروفاً في تصنيف «${ZK_CATEGORY}».</p>
+      <button class="btn primary" data-act="zp-save" data-id="${id}">سجّل الدفعة</button>` : `<div class="note-box"><b>✓ أُخرجت الزكاة كاملة</b>تقبّل الله منك.</div>`}
+    <div class="lbl" style="margin-top:14px">الدفعات</div>
+    ${pays.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--border)">${pays.map(p => `<button class="tx" data-act="edit" data-kind="exp" data-id="${p[0]}">
+      <div class="body"><div class="t">${N(p[2])}</div><div class="s">${p[1]} • ${esc(p[3])}</div></div></button>`).join("")}</div>` : `<p class="muted">لا توجد دفعات بعد.</p>`}
+    ${rows.length ? `<div class="lbl" style="margin-top:14px">تفاصيل الحساب يومها</div><div class="zk-rows">${rows.map(([l, v, inc, why]) => `<div class="zk-row ${inc ? "in" : "out"}">
+      <span class="m">${inc ? "✓" : "✗"}</span><div class="body"><div class="t">${esc(l)}</div><div class="s">${esc(why)}</div></div><div class="a">${N(v)}</div></div>`).join("")}</div>` : ""}
+    <button class="btn danger" data-act="zk-rec-del" data-id="${id}" style="margin-top:12px">حذف هذا السجل</button>`);
+}
+async function saveZakatPayment(id) {
+  const due = val("SELECT due FROM zakat_records WHERE id=?", [id]), amount = parseAmount($("#zp-amount").value), d = $("#zp-date").value;
+  if (!amount) return toast("أدخل مبلغاً صحيحاً أكبر من صفر", true);
+  if (amount > due - zkPaid(id) + 0.005) return toast(`المبلغ أكبر من الباقي (${fmt(due - zkPaid(id))})`, true);
+  if (!validDate(d)) return toast("اختر التاريخ", true);
+  const date = val("SELECT date FROM zakat_records WHERE id=?", [id]);
+  run("INSERT INTO expenses(date, amount, category_id, sub_id, necessary, note, exceptional, project_id, account_id, zakat_id) VALUES (?,?,?,NULL,1,?,0,NULL,?,?)",
+    [d, amount, zakatCategory(), `زكاة ${hijriLabel(date)}`, +$("#zp-acc").value, id]);
+  await persist(); render(); openZakatRecord(id);
+  toast(zkPaid(id) >= due - 0.005 ? "✓ أُخرجت الزكاة كاملة، تقبّل الله منك" : "تم تسجيل الدفعة ✓");
+}
+async function deleteZakatRecord(id) {
+  if (!confirm("حذف سجل الزكاة؟\nتبقى دفعاته مصروفات عادية في تصنيف «زكاة وصدقات».")) return;
+  run("UPDATE expenses SET zakat_id=NULL WHERE zakat_id=?", [id]);
+  run("DELETE FROM zakat_records WHERE id=?", [id]);
+  await persist(); closeSheet(); render(); toast("تم حذف السجل");
+}
+function openZakatHistory() {
+  const recs = q("SELECT id, date, due FROM zakat_records ORDER BY date DESC, id DESC");
+  sheet(`${sheetHead("سجل الزكاة")}${recs.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--border)">${recs.map(zkRecRow).join("")}</div>`
+    : `<p class="muted">لم تسجّل إخراج زكاة بعد.</p>`}`);
+}
+function zakatExport() {
+  const r = zakatNow(), [title, big, why] = zakatVerdict(r), pr = zakatPrices();
+  const recs = q("SELECT id, date, gold_price, base, due FROM zakat_records ORDER BY date");
+  return {
+    name: "الزكاة", title: "حساب الزكاة", subtitle: `${todayLabel()} — ${ZK_DISCLAIMER}`,
+    cards: [["الحكم", `${title} ${big ? big.replace(/<[^>]+>/g, "") : ""}`.trim()], ["السبب", why], ["غرام الذهب", pr.gold ? `${fmt(pr.gold)} (${pr.goldDate})` : "—"],
+      ["النصاب", r.nisab ? fmt(r.nisab) : "—"], ["ما حال حوله", fmt(r.completed)], ["لم يكتمل حوله", fmt(r.notCompleted)],
+      ["ديون بلا مقابل", fmt(r.uncovered)], ["الوعاء", fmt(r.base)], ["الزكاة", fmt(r.zakat)]],
+    tables: [
+      { title: "البنود", header: ["البند", "المبلغ", "دخل في الحساب", "السبب", "التاريخ"],
+        rows: r.rows.map(x => [x.label, x.value, x.inc ? "نعم" : "لا", x.reason, x.date ? bothDates(x.date) : ""]) },
+      { title: "سجل الزكاة", header: ["التاريخ", "الهجري", "سعر الذهب", "الوعاء", "الواجب", "المدفوع"],
+        rows: recs.map(([id, d, gp, base, due]) => [d, hijriLabel(d), gp || 0, base || 0, due, zkPaid(id)]) },
+    ],
+  };
+}
+
+/* ---------- حقول الزكاة في الأصول والديون */
+function zkAssetFields(kind, cur, act, id = "") {
+  const P = Zakat.PURPOSES[kind], out = [];
+  const chip = (f, k, l, on) => `<button class="chip sm ${on ? "on" : ""}" data-act="${act}" data-f="${f}" data-v="${k}" data-id="${id}">${esc(l)}</button>`;
+  if (P) out.push(`<div class="lbl">الغرض (للزكاة)</div><div class="chips">${P.map(([k, l]) => chip("purpose", k, l, cur.purpose === k)).join("")}</div>`);
+  if (Zakat.needsPurity(kind)) {
+    const list = kind === "ذهب" ? GOLD_KARATS : SILVER_PURITY;
+    out.push(`<div class="lbl">${kind === "ذهب" ? "العيار" : "درجة النقاء (بالألف)"}</div><div class="chips">${list.map(k =>
+      chip("purity", k, kind === "ذهب" ? `عيار ${k}` : `${k}‰`, +cur.purity === k)).join("")}</div>`);
+  }
+  if (Zakat.needsAcquired(kind)) out.push(`<div class="lbl">طريقة التملك</div><div class="chips">${Zakat.ACQUIRED.map(([k, l]) => chip("acquired", k, l, cur.acquired === k)).join("")}</div>`);
+  return out.join("");
+}
+
+/* ---------- التنبيهات: تستخدم الحساب الجديد */
+function zakatAlertBox(test) {
+  try {
+    const r = Zakat.compute(zakatInput(todayISO(), true)), [t, big, why] = zakatVerdict(r);
+    return `<div class="note-box"><b>${t}${big ? `: ${big}` : ""}</b>${esc(why)}
+      ${r.verdict.type === "due" && !priceFresh(zakatPrices().goldDate) ? "<br>بآخر سعر ذهب كتبته؛ حدّث السعر قبل الإخراج." : ""}
+      <button class="btn" data-act="zk-open" style="margin-top:8px">افتح حاسبة الزكاة</button></div>`;
+  } catch (e) { console.error(e); return ""; }
 }
 function showZakat(ev, test = false) {
-  const [, , , title, msg] = ev, base = zakatEstimate();
+  const [, , , title, msg] = ev;
   sheet(`<div class="grab"></div><div class="zk-head"><h2>${title}</h2><div>تنبيه الزكاة والصدقة • ${hijriLabel(todayISO())}${test ? " (تجربة)" : ""}</div></div>
     <p style="line-height:1.9">${esc(msg).replace(/\n/g, "<br>")}</p>
-    ${base > 0 ? `<div class="note-box"><b>تقدير مبدئي: 2.5% من أموالك الحالية (${fmt(base)}) = ${money(base * 0.025)}</b>
-      تقدير تقريبي فقط: الزكاة تجب في المال الذي بلغ النصاب وحال عليه الحول، وتختلف أحكام بعض الأموال كالأرض والديون، فاستشر أهل العلم.</div>` : ""}
+    ${zakatAlertBox(test)}
+    <p class="muted" style="font-size:12px;text-align:center">${ZK_DISCLAIMER}</p>
     <button class="btn primary" data-act="close">جزاك الله خيراً</button>
     <button class="btn" data-act="zk-stop" style="font-size:13px">إيقاف هذه التنبيهات</button>`);
+}
+// تنبيه اكتمال الحول: مرة واحدة لكل حول (يتجدد بعد كل سجل زكاة)
+function zakatHawlEvent(today) {
+  const r = Zakat.compute(zakatInput(today, true));
+  if (r.verdict.type !== "due") return null;
+  const C = val("SELECT MAX(date) FROM zakat_records WHERE date < ?", [today]) || "0";
+  return [`hawl_${C}`, today, today, "🤲  حال الحول على مالك",
+    "اكتمل الحول على مالك الذي بلغ النصاب، فحان وقت إخراج زكاته.\nافتح «الزكاة والصدقة» لترى التفاصيل وتسجّل إخراجها."];
 }
 // يُعرض التنبيه مرة واحدة لكل مناسبة
 function checkZakat() {
   if (getSetting("zakat_reminder", "1") !== "1" || $(".sheet-wrap") || $(".lock")) return;
   const today = todayISO(), shown = new Set(getSetting("zakat_shown", "").split(",").filter(Boolean));
-  for (const ev of zakatEvents(today).sort(byStart)) {
+  let hawl = null;
+  try { hawl = zakatHawlEvent(today); } catch (e) { console.error(e); }
+  for (const ev of [...(hawl ? [hawl] : []), ...zakatEvents(today).sort(byStart)]) {
     if (ev[1] <= today && today <= ev[2] && !shown.has(ev[0])) {
       shown.add(ev[0]);
       setSetting("zakat_shown", [...shown].sort().slice(-40).join(","));
@@ -1080,33 +1364,39 @@ async function deleteAccount(id) {
 }
 
 /* ---------- الادخار والاستثمار */
-const aform = { kind: ASSET_KINDS[0], unit: ASSET_KIND_INFO[ASSET_KINDS[0]][0][0] };
+const aform = { kind: ASSET_KINDS[0], unit: ASSET_KIND_INFO[ASSET_KINDS[0]][0][0], purpose: null, purity: null, acquired: null };
 function openAssetNew() {
   const units = ASSET_KIND_INFO[aform.kind][0];
   sheet(`${sheetHead("أصل جديد")}
     <div class="lbl">النوع</div><div class="chips">${ASSET_KINDS.map(k => `<button class="chip ${k === aform.kind ? "on" : ""}" data-act="as-kind" data-v="${esc(k)}">${esc(k)}</button>`).join("")}</div>
     <div class="lbl">الوحدة</div><div class="chips">${units.map(u => `<button class="chip sm ${u === aform.unit ? "on" : ""}" data-act="as-unit" data-v="${esc(u)}">${esc(u)}</button>`).join("")}</div>
     <input id="as-unit" value="${esc(aform.unit)}" placeholder="أو اكتب وحدة أخرى" style="width:100%;margin-top:8px">
+    ${zkAssetFields(aform.kind, aform, "asz")}
     <p class="muted">بعد الإضافة سجّل عملية الشراء، ثم حدّث السعر متى تغيّر لترى قيمة مدخراتك وربحك.</p>
     <button class="btn primary" data-act="as-save">إضافة</button>`);
 }
 async function saveAssetNew() {
   const unit = $("#as-unit").value.trim(), kind = aform.kind;
   if (!unit) return toast("اختر وحدة الأصل", true);
-  const name = assetDisplayName(kind, unit);
+  const P = (Zakat.PURPOSES[kind] || []).find(p => p[0] === aform.purpose);
+  const purity = Zakat.needsPurity(kind) && aform.purity ? (kind === "ذهب" ? ` عيار ${aform.purity}` : ` ${aform.purity}‰`) : "";
+  const name = assetDisplayName(kind, unit) + purity + (P ? ` — ${P[1]}` : "");
   const old = val("SELECT id FROM assets WHERE name=?", [name]);
   assetOp = "buy";
   if (old) { openAsset(old); return toast(`«${esc(name)}» موجود بالفعل في أصولك — سجّل عليه عملية الشراء الجديدة`, false, 5000); }
-  run("INSERT INTO assets(name, kind, unit, note) VALUES (?,?,?,'')", [name, kind, unit]);
+  run("INSERT INTO assets(name, kind, unit, note, zakat_purpose, purity, acquired) VALUES (?,?,?,'',?,?,?)",
+    [name, kind, unit, P ? aform.purpose : null, Zakat.needsPurity(kind) ? aform.purity || null : null, Zakat.needsAcquired(kind) ? aform.acquired || null : null]);
+  Object.assign(aform, { purpose: null, purity: null, acquired: null });
   await persist(); render();
   openAsset(val("SELECT id FROM assets WHERE name=?", [name]));
   toast(`تمت إضافة «${esc(name)}» — سجّل الآن عملية الشراء`);
 }
 let assetOp = "buy";
 function openAsset(id) {
-  const a = q1("SELECT id, name, kind, unit FROM assets WHERE id=?", [id]);
+  const a = q1("SELECT id, name, kind, unit, zakat_purpose, purity, acquired FROM assets WHERE id=?", [id]);
   if (!a) return closeSheet();
-  const [, name, kind, unit] = a, h = holding(id), ops = assetOps(id), price = assetOp === "price";
+  const [, name, kind, unit, purpose, purity, acquired] = a, h = holding(id), ops = assetOps(id), price = assetOp === "price";
+  const zcls = Zakat.classify({ kind, purpose, acquired });
   sheet(`${sheetHead(esc(name))}
     ${statGrid([[assetQtyLabel(kind, unit), g6(h.qty)], ["القيمة الحالية", N(h.value)], ["التكلفة", N(h.cost)],
       ["متوسط التكلفة", h.qty ? g6(h.avg) : "—"], [assetPriceLabel(kind, unit), h.price != null ? `${g6(h.price)} <span class="muted">${h.priceDate}</span>` : "—"],
@@ -1126,6 +1416,9 @@ function openAsset(id) {
       <div class="s">${o[1]} • ${o[3] != null ? `بسعر ${g6(o[5])}` : `السعر ${g6(o[5])}`}${o[6] ? ` • ${esc(o[6])}` : ""}${o[7] ? ` • ${esc(o[7])}` : ""}</div></div>
       <div class="a">${o[4] != null ? N(o[4]) : ""}</div></button>`).join("")}</div>
       <p class="muted">اضغط على عملية لحذفها.</p>` : `<p class="muted">لا توجد عمليات بعد.</p>`}
+    <div class="lbl" style="margin-top:16px">🤲 الزكاة</div>
+    <p class="muted" style="margin:0">${esc(zcls.unknown ? "اختر الغرض ليُحسب في الزكاة بدقة." : zcls.reason)}</p>
+    ${zkAssetFields(kind, { purpose, purity, acquired }, "asz-set", id)}
     <button class="btn danger" data-act="as-del" data-id="${id}">حذف الأصل</button>`);
 }
 async function saveAssetOp(id) {
@@ -1166,11 +1459,13 @@ function openLoanForm(id) {
   Object.assign(lform, l ? { id, dir: l[1], person: l[2], date: l[3], amount: g6(l[4]), due: l[5] || "", cur: l[11], rate: l[11] ? g6(l[12]) : "",
       src: l[13] ? `s${l[13]}` : `a${l[6] || defaultAccount()}`, note: l[7] || "" }
     : { id: null, dir: "lent", person: "", date: todayISO(), amount: "", due: "", cur: "", rate: "", src: `a${defaultAccount()}`, note: "" });
+  const z = id ? q1("SELECT zakat_kind, zakat_hope, zakat_value FROM loans WHERE id=?", [id]) : null;
+  Object.assign(lform, { zk: z ? z[0] || "" : "", hope: z ? z[1] || "" : "", zval: z && z[2] != null ? g6(z[2]) : "" });
   drawLoanForm();
 }
 function readLoanForm() {
   const g = id => document.getElementById(id);
-  for (const [k, el] of [["person", "l-person"], ["amount", "l-amount"], ["date", "l-date"], ["due", "l-due"], ["rate", "l-rate"], ["note", "l-note"], ["src", "l-src"]])
+  for (const [k, el] of [["person", "l-person"], ["amount", "l-amount"], ["date", "l-date"], ["due", "l-due"], ["rate", "l-rate"], ["note", "l-note"], ["src", "l-src"], ["zval", "l-zval"]])
     if (g(el)) lform[k] = g(el).value;
 }
 function loanEquiv() {
@@ -1195,6 +1490,11 @@ function drawLoanForm() {
     <div class="two"><div><div class="lbl">التاريخ</div><input id="l-date" type="date" value="${lform.date}"></div>
       <div><div class="lbl">الاستحقاق (اختياري)</div><input id="l-due" type="date" value="${lform.due}"></div></div>
     <div class="lbl">ملاحظة</div><input id="l-note" value="${esc(lform.note)}" placeholder="اختياري" style="width:100%">
+    ${lent ? `<div class="lbl">🤲 للزكاة: نوع الدين</div><div class="chips">${ZK_LOAN_KINDS.map(([k, l]) => `<button class="chip sm ${lform.zk === k ? "on" : ""}" data-act="lz" data-f="zk" data-v="${k}">${l}</button>`).join("")}
+        ${ZK_HOPE.map(([k, l]) => `<button class="chip sm ${lform.hope === k ? "on" : ""}" data-act="lz" data-f="hope" data-v="${k}">${l}</button>`).join("")}</div>
+      <p class="muted" style="font-size:12px;margin:4px 2px 0">${lform.zk === "trade" ? (lform.hope === "bad" ? "دين متعثر: لا يُحسب، ويُزكّى بعد قبضه عن سنة واحدة." : "دين تجارة مرجوّ: يُزكّى كل سنة بقيمته.")
+        : lform.zk === "qard" ? "قرض حسن: لا زكاة فيه حتى يُقبض، ثم عن سنة واحدة." : "اختر النوع ليُحسب في الزكاة بدقة."}</p>
+      ${lform.zk === "trade" && lform.hope !== "bad" ? `<div class="lbl">قيمته الحالية لو بيع اليوم (للدين المؤجل فقط)</div><input id="l-zval" inputmode="decimal" value="${esc(lform.zval)}" placeholder="اختياري" style="width:100%">` : ""}` : ""}
     <button class="btn primary" data-act="loan-save">${lform.id ? "حفظ التعديل" : "تسجيل الدين"}</button>`);
 }
 async function saveLoan() {
@@ -1214,9 +1514,11 @@ async function saveLoan() {
   }
   const args = [lform.dir, person, lform.date, amount, lform.due || null, src.kind === "acc" ? src.id : null, lform.note.trim(),
     lform.cur || "", lform.cur ? rate : 1, src.kind === "asset" ? src.id : null];
+  const lentZ = lform.dir === "lent", zval = lentZ && lform.zk === "trade" ? parseAmount(lform.zval) || null : null;
+  args.push(lentZ ? lform.zk || null : null, lentZ ? lform.hope || null : null, zval);
   let id = lform.id;
-  if (id) run("UPDATE loans SET direction=?, person=?, date=?, amount=?, due_date=?, account_id=?, note=?, currency=?, rate=?, asset_id=? WHERE id=?", [...args, id]);
-  else { run("INSERT INTO loans(direction, person, date, amount, due_date, account_id, note, currency, rate, asset_id) VALUES (?,?,?,?,?,?,?,?,?,?)", args); id = val("SELECT last_insert_rowid()"); }
+  if (id) run("UPDATE loans SET direction=?, person=?, date=?, amount=?, due_date=?, account_id=?, note=?, currency=?, rate=?, asset_id=?, zakat_kind=?, zakat_hope=?, zakat_value=? WHERE id=?", [...args, id]);
+  else { run("INSERT INTO loans(direction, person, date, amount, due_date, account_id, note, currency, rate, asset_id, zakat_kind, zakat_hope, zakat_value) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", args); id = val("SELECT last_insert_rowid()"); }
   await persist(); render(); openLoan(id); toast(lform.id ? "تم حفظ الدين ✓" : "تم تسجيل الدين ✓");
 }
 function openLoan(id) {
@@ -1231,6 +1533,10 @@ function openLoan(id) {
     const diff = fx.realized + fx.unrealized;
     if (Math.abs(diff) > 0.005) info += `<br>فرق سعر الصرف: <span class="${diff > 0 ? "success" : "danger"}">${diff > 0 ? "ربح" : "خسارة"} ${money(Math.abs(diff))}</span>` +
       (Math.abs(fx.realized) > 0.005 ? ` (منه ${money(fx.realized)} محقق من الدفعات)` : "");
+  }
+  if (lent) {
+    const [zk, hope] = q1("SELECT zakat_kind, zakat_hope FROM loans WHERE id=?", [id]);
+    info += `<br>🤲 للزكاة: ${zk || hope ? [zkLabel(ZK_LOAN_KINDS, zk), zkLabel(ZK_HOPE, hope)].filter(Boolean).join(" • ") : "لم يُحدَّد نوعه (عدّل الدين)"}`;
   }
   const pct = l[4] ? l[8] / l[4] * 100 : 0, pays = loanPayments(id), srcs = loanSources(cur);
   const def = l[13] ? `s${l[13]}` : `a${l[6]}`;
@@ -1271,7 +1577,7 @@ async function saveLoanPayment(id) {
 }
 
 /* ================================================================ الأحداث */
-const EXPORTS = { rep: () => reportData(), monthly: () => monthlyExport(), wealth: () => wealthExport() };
+const EXPORTS = { rep: () => reportData(), monthly: () => monthlyExport(), wealth: () => wealthExport(), zakat: () => zakatExport() };
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-act]");
   if (!b) return;
@@ -1336,6 +1642,25 @@ document.addEventListener("click", async e => {
     // التقارير والزكاة
     case "rp-preset": reportPreset(b.dataset.v); render(); break;
     case "zk-test": showZakat(nextEventForTest(), true); break;
+    case "zk-open": closeSheet(); state.tab = "zakat"; render(); scrollTo(0, 0); break;
+    case "zk-calc": openZakatCalc(); break;
+    case "zk-calc-save": await saveZakatCalc(); break;
+    case "zk-missing": openZakatMissing(); break;
+    case "zm-set": await zakatAnswer(b); break;
+    case "zm-save": { const n = zmSaveInputs(); if (!n) return toast("اكتب التاريخ أو القيمة أولاً", true); await persist(); render(); openZakatMissing(); toast("تم الحفظ ✓"); break; }
+    case "zk-record": await recordZakat(); break;
+    case "zk-rec": openZakatRecord(id); break;
+    case "zk-history": openZakatHistory(); break;
+    case "zp-rest": $("#zp-amount").value = b.dataset.v; break;
+    case "zp-save": await saveZakatPayment(id); break;
+    case "zk-rec-del": await deleteZakatRecord(id); break;
+    case "asz": aform.unit = $("#as-unit").value.trim() || aform.unit; aform[b.dataset.f] = b.dataset.f === "purity" ? +b.dataset.v : b.dataset.v; openAssetNew(); break;
+    case "asz-set": {
+      const col = { purpose: "zakat_purpose", purity: "purity", acquired: "acquired" }[b.dataset.f];
+      run(`UPDATE assets SET ${col}=? WHERE id=?`, [b.dataset.f === "purity" ? +b.dataset.v : b.dataset.v, id]);
+      await persist(); render(); openAsset(id); toast("تم الحفظ ✓"); break;
+    }
+    case "lz": readLoanForm(); lform[b.dataset.f] = b.dataset.v; drawLoanForm(); break;
     case "zk-stop": setSetting("zakat_reminder", "0"); await persist(); closeSheet(); render(); toast("تم إيقاف تنبيه الزكاة والصدقة — يمكنك تفعيله من «الزكاة والصدقة»", false, 4500); break;
     // الحسابات
     case "acc-st": openStatement(id); break;
@@ -1346,7 +1671,7 @@ document.addEventListener("click", async e => {
     case "tr-save": await saveTransfer(); break;
     // الاستثمار
     case "as-new": openAssetNew(); break;
-    case "as-kind": aform.kind = b.dataset.v; aform.unit = ASSET_KIND_INFO[aform.kind][0][0]; openAssetNew(); break;
+    case "as-kind": Object.assign(aform, { kind: b.dataset.v, unit: ASSET_KIND_INFO[b.dataset.v][0][0], purpose: null, purity: null, acquired: null }); openAssetNew(); break;
     case "as-unit": aform.unit = b.dataset.v; $("#as-unit").value = b.dataset.v;
       document.querySelectorAll("[data-act='as-unit']").forEach(x => x.classList.toggle("on", x === b)); break;
     case "as-save": await saveAssetNew(); break;

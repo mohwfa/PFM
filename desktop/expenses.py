@@ -630,7 +630,7 @@ def merge_summary(stats):
     names = {"expenses": "مصروفات", "income": "دخل", "transfers": "تحويلات", "asset_tx": "عمليات استثمار",
              "loans": "ديون", "loan_payments": "دفعات سداد", "recurring": "عمليات متكررة", "projects": "مشاريع",
              "categories": "تصنيفات", "subcategories": "أصناف", "accounts": "حسابات", "assets": "أصول",
-             "asset_prices": "تحديثات أسعار"}
+             "asset_prices": "تحديثات أسعار", "zakat_records": "سجلات زكاة"}
     added = [f"{names[t]}: {n}" for t, (n, _, _) in stats.items() if n]
     upd = sum(u for _, u, _ in stats.values())
     dele = sum(d for _, _, d in stats.values())

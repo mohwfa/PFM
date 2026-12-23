@@ -627,6 +627,7 @@ SYNC_TABLES = {
     "projects": "name",
     "assets": "name",
     "recurring": "kind || '|' || amount || '|' || day || '|' || start_month",
+    "zakat_records": "date || '|' || due",
     "expenses": "date || '|' || amount || '|' || category_id",
     "income": "date || '|' || amount || '|' || source",
     "transfers": "date || '|' || amount || '|' || from_id || '|' || to_id",
@@ -639,7 +640,7 @@ SYNC_FKS = {  # العمود: الجدول الأب
     "subcategories": {"category_id": "categories"},
     "recurring": {"category_id": "categories", "sub_id": "subcategories", "account_id": "accounts"},
     "expenses": {"category_id": "categories", "sub_id": "subcategories", "project_id": "projects",
-                 "account_id": "accounts", "recurring_id": "recurring"},
+                 "account_id": "accounts", "recurring_id": "recurring", "zakat_id": "zakat_records"},
     "income": {"account_id": "accounts", "recurring_id": "recurring"},
     "transfers": {"from_id": "accounts", "to_id": "accounts"},
     "asset_tx": {"asset_id": "assets", "account_id": "accounts"},
@@ -652,6 +653,12 @@ SYNC_REQUIRED = {("subcategories", "category_id"), ("expenses", "category_id"), 
                  ("loan_payments", "loan_id")}
 SYNC_NATURAL = {"accounts": ["name"], "categories": ["name"], "subcategories": ["category_id", "name"],
                 "projects": ["name"], "assets": ["name"]}
+ZAKAT_COLUMNS = [
+    ("accounts", "held_since", "TEXT"), ("assets", "zakat_purpose", "TEXT"), ("assets", "purity", "REAL"),
+    ("assets", "acquired", "TEXT"), ("loans", "zakat_kind", "TEXT"), ("loans", "zakat_hope", "TEXT"),
+    ("loans", "zakat_value", "REAL"), ("income", "zakat_kind", "TEXT NOT NULL DEFAULT 'new'"),
+    ("expenses", "zakat_id", "INTEGER"),
+]
 SQL_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
 LEGACY_TIME = "2000-01-01T00:00:00.000Z"
 
@@ -781,6 +788,17 @@ CREATE TABLE IF NOT EXISTS loan_payments (
     rate       REAL NOT NULL DEFAULT 1,
     asset_id   INTEGER
 );
+CREATE TABLE IF NOT EXISTS zakat_records (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    date         TEXT NOT NULL,
+    gold_price   REAL,
+    silver_price REAL,
+    nisab        REAL,
+    base         REAL,
+    due          REAL NOT NULL DEFAULT 0,
+    details      TEXT DEFAULT '',
+    note         TEXT DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -863,6 +881,10 @@ class Database:
             c.execute("ALTER TABLE loan_payments ADD COLUMN rate REAL NOT NULL DEFAULT 1")
         if "asset_id" not in pc:
             c.execute("ALTER TABLE loan_payments ADD COLUMN asset_id INTEGER")
+        # حاسبة الزكاة (مطابقة لنسخة الهاتف): أعمدة جديدة بقيم افتراضية آمنة
+        for t, col, d in ZAKAT_COLUMNS:
+            if col not in cols(t):
+                c.execute(f"ALTER TABLE {t} ADD COLUMN {col} {d}")
         c.executescript("""
             CREATE INDEX IF NOT EXISTS idx_exp_date ON expenses(date);
             CREATE INDEX IF NOT EXISTS idx_inc_date ON income(date);""")

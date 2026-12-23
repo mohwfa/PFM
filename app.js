@@ -85,6 +85,8 @@ CREATE TABLE IF NOT EXISTS loans (id INTEGER PRIMARY KEY AUTOINCREMENT, directio
 CREATE TABLE IF NOT EXISTS loan_payments (id INTEGER PRIMARY KEY AUTOINCREMENT, loan_id INTEGER NOT NULL,
   date TEXT NOT NULL, amount REAL NOT NULL, account_id INTEGER, note TEXT DEFAULT '',
   rate REAL NOT NULL DEFAULT 1, asset_id INTEGER);
+CREATE TABLE IF NOT EXISTS zakat_records (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, gold_price REAL,
+  silver_price REAL, nisab REAL, base REAL, due REAL NOT NULL DEFAULT 0, details TEXT DEFAULT '', note TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS idx_exp_date ON expenses(date);
 CREATE INDEX IF NOT EXISTS idx_inc_date ON income(date);`;
@@ -100,12 +102,16 @@ const LATER_COLUMNS = [
   // الديون بعملة أجنبية: العملة وسعر الصرف، ومدخرات العملة إن خرج المبلغ منها أو دخل إليها
   ["loans", "currency", "TEXT NOT NULL DEFAULT ''"], ["loans", "rate", "REAL NOT NULL DEFAULT 1"], ["loans", "asset_id", "INTEGER"],
   ["loan_payments", "rate", "REAL NOT NULL DEFAULT 1"], ["loan_payments", "asset_id", "INTEGER"],
+  // حاسبة الزكاة: تاريخ تملك الرصيد الافتتاحي، وغرض الأصل وعياره وطريقة تملكه، ونوع الدين لي ورجاؤه، ونوع الدخل
+  ["accounts", "held_since", "TEXT"], ["assets", "zakat_purpose", "TEXT"], ["assets", "purity", "REAL"], ["assets", "acquired", "TEXT"],
+  ["loans", "zakat_kind", "TEXT"], ["loans", "zakat_hope", "TEXT"], ["loans", "zakat_value", "REAL"],
+  ["income", "zakat_kind", "TEXT NOT NULL DEFAULT 'new'"], ["expenses", "zakat_id", "INTEGER"],
 ];
 
 /* ---------- المزامنة (الدمج الذكي) — مطابقة لبرنامج الكمبيوتر */
 const SYNC_TABLES = {
   accounts: "name", categories: "name", subcategories: "category_id || '|' || name", projects: "name", assets: "name",
-  recurring: "kind || '|' || amount || '|' || day || '|' || start_month",
+  recurring: "kind || '|' || amount || '|' || day || '|' || start_month", zakat_records: "date || '|' || due",
   expenses: "date || '|' || amount || '|' || category_id", income: "date || '|' || amount || '|' || source",
   transfers: "date || '|' || amount || '|' || from_id || '|' || to_id",
   asset_tx: "asset_id || '|' || date || '|' || type || '|' || qty || '|' || amount",
@@ -115,7 +121,8 @@ const SYNC_TABLES = {
 const SYNC_FKS = {
   subcategories: { category_id: "categories" },
   recurring: { category_id: "categories", sub_id: "subcategories", account_id: "accounts" },
-  expenses: { category_id: "categories", sub_id: "subcategories", project_id: "projects", account_id: "accounts", recurring_id: "recurring" },
+  expenses: { category_id: "categories", sub_id: "subcategories", project_id: "projects", account_id: "accounts", recurring_id: "recurring",
+    zakat_id: "zakat_records" },
   income: { account_id: "accounts", recurring_id: "recurring" },
   transfers: { from_id: "accounts", to_id: "accounts" },
   asset_tx: { asset_id: "assets", account_id: "accounts" }, asset_prices: { asset_id: "assets" },
@@ -363,7 +370,7 @@ function mergeFrom(R) {
 function mergeSummary(stats) {
   const names = { expenses: "مصروفات", income: "دخل", transfers: "تحويلات", asset_tx: "عمليات استثمار", loans: "ديون",
     loan_payments: "دفعات سداد", recurring: "عمليات متكررة", projects: "مشاريع", categories: "تصنيفات", subcategories: "أصناف",
-    accounts: "حسابات", assets: "أصول", asset_prices: "تحديثات أسعار" };
+    accounts: "حسابات", assets: "أصول", asset_prices: "تحديثات أسعار", zakat_records: "سجلات زكاة" };
   const added = Object.entries(stats).filter(([, s]) => s[0]).map(([t, s]) => `${names[t]}: ${s[0]}`);
   const upd = Object.values(stats).reduce((a, s) => a + s[1], 0), del = Object.values(stats).reduce((a, s) => a + s[2], 0);
   return [added.length ? "أُضيف — " + added.join("، ") : "لا توجد سجلات جديدة.",
@@ -396,8 +403,8 @@ function categories() {
   return q("SELECT id, name, budget, necessary FROM categories ORDER BY name")
     .map(([id, name, budget, nec]) => ({ id, name, budget, nec, subs: subs[id] || [] }));
 }
-const accounts = () => q("SELECT id, name, kind, opening, opening_date FROM accounts ORDER BY id")
-  .map(([id, name, kind, opening, od]) => ({ id, name, kind, opening, od }));
+const accounts = () => q("SELECT id, name, kind, opening, opening_date, held_since FROM accounts ORDER BY id")
+  .map(([id, name, kind, opening, od, held]) => ({ id, name, kind, opening, od, held: held || "" }));
 
 /* ---------- العمليات المتكررة (منقولة من برنامج الكمبيوتر) */
 function applyRecurring() {
@@ -733,7 +740,7 @@ const form = {};
 function openAdd(kind = "exp", row = null) {
   const cats = categories();
   Object.assign(form, { kind, id: row ? row.id : null, amount: "", cat: null, sub: null, nec: null, acc: defaultAccount(),
-    date: todayISO(), note: "", exc: 0, source: "", proj: null });
+    date: todayISO(), note: "", exc: 0, source: "", proj: null, zk: "new" });
   if (row) Object.assign(form, row);
   else if (cats.length) {
     const last = +getSetting("mobile_last_cat", 0);
@@ -756,7 +763,10 @@ function drawForm() {
         <button class="${form.nec === 0 ? "on" : ""}" data-act="f-nec" data-v="0">غير ضروري</button></div>`
     : `<div class="lbl">المصدر</div><input id="f-source" list="src-list" value="${esc(form.source)}" placeholder="مثال: راتب" style="width:100%">
        <datalist id="src-list">${sources.map(s => `<option value="${esc(s)}">`).join("")}</datalist>
-       ${sources.length ? `<div class="chips" style="margin-top:8px">${sources.map(s => `<button class="chip sm" data-act="f-src" data-v="${esc(s)}">${esc(s)}</button>`).join("")}</div>` : ""}`;
+       ${sources.length ? `<div class="chips" style="margin-top:8px">${sources.map(s => `<button class="chip sm" data-act="f-src" data-v="${esc(s)}">${esc(s)}</button>`).join("")}</div>` : ""}
+       <div class="lbl">للزكاة</div><div class="seg" style="margin:0"><button class="${form.zk !== "profit" ? "on" : ""}" data-act="f-zk" data-v="new">مال جديد (راتب، هبة...)</button>
+         <button class="${form.zk === "profit" ? "on" : ""}" data-act="f-zk" data-v="profit">ربح تجارة</button></div>
+       <p class="muted" style="margin:4px 2px 0;font-size:12px">${form.zk === "profit" ? "ربح التجارة يتبع حول رأس ماله، فلا يبدأ له حول جديد." : "المال الجديد يبدأ حوله من يوم قبضه."}</p>`;
   const el = sheet(`${sheetHead(edit ? "تعديل" : "إضافة")}
     ${edit ? "" : `<div class="seg"><button class="${form.kind === "exp" ? "on" : ""}" data-act="f-kind" data-v="exp">مصروف</button>
       <button class="${form.kind === "inc" ? "on" : ""}" data-act="f-kind" data-v="inc">دخل</button></div>`}
@@ -830,7 +840,9 @@ function openWizard(step = 0) {
        <input id="wz-an${i}" value="${esc(r.name)}" placeholder="اسم الحساب" autocomplete="off">
        <select id="wz-ak${i}">${Object.entries(ACCOUNT_KINDS).map(([k, l]) => `<option value="${k}" ${k === r.kind ? "selected" : ""}>${l}</option>`).join("")}</select>
        <input id="wz-bal${i}" inputmode="decimal" value="${esc(r.bal)}" placeholder="0.00" autocomplete="off"></div>`).join("")}
-     ${wzAccRows().length < 6 ? `<button class="btn" data-act="wz-addacc" style="font-size:13px">+ حساب آخر (بنك، محفظة...)</button>` : ""}`,
+     ${wzAccRows().length < 6 ? `<button class="btn" data-act="wz-addacc" style="font-size:13px">+ حساب آخر (بنك، محفظة...)</button>` : ""}
+     <div class="lbl">للزكاة: منذ متى تملك هذه المبالغ؟ (تاريخ تقريبي)</div><input id="wz-held" type="date" value="${esc(wzHeld)}" style="width:100%">
+     <p class="muted" style="font-size:12px;margin:4px 2px 0">يبدأ منه حول هذه الأرصدة. ويمكنك تعديله لكل حساب لاحقاً.</p>`,
     `<h2>كل شيء جاهز ✓</h2><p class="muted">• اضغط <b>+</b> لإضافة مصروف أو دخل.<br>• المصروفات التي تكررها تظهر لاحقاً كأزرار ⭐ تُسجَّل بلمسة واحدة.<br>
      • الرئيسية تقارن مصروفاتك بالشهر الماضي.<br>• التقارير والمتكررة والمشاريع والزكاة في «المزيد».<br>• صدّر نسخة احتياطية وادمجها مع برنامج الكمبيوتر من «المزيد ← الإعدادات».</p>`,
   ];
@@ -841,7 +853,7 @@ function openWizard(step = 0) {
   if (inp && step === 1) setTimeout(() => inp.focus(), 250);
 }
 // صفوف الأرصدة الافتتاحية في المعالج: الأول هو الحساب الافتراضي (النقد)
-let wzAccs = null;
+let wzAccs = null, wzHeld = "";
 function wzAccRows() {
   if (!wzAccs) {
     const a = accounts().find(x => x.id === defaultAccount()) || { name: "النقد", kind: "cash", opening: 0 };
@@ -854,22 +866,24 @@ function readWzAccs() {
     if (!$(`#wz-an${i}`)) return;
     r.name = $(`#wz-an${i}`).value.trim(); r.kind = $(`#wz-ak${i}`).value; r.bal = $(`#wz-bal${i}`).value;
   });
+  if ($("#wz-held")) wzHeld = $("#wz-held").value;
 }
 function saveWzAccs() {
   readWzAccs();
   const today = todayISO(), names = new Set(accounts().map(a => a.name));
   wzAccRows().forEach((r, i) => {
-    const bal = parseAmount(r.bal) || 0;
+    const bal = parseAmount(r.bal) || 0, held = bal > 0 && wzHeld && wzHeld <= today ? wzHeld : null;
     if (i === 0) {
       const a = accounts().find(x => x.id === defaultAccount());
-      run("UPDATE accounts SET name=?, kind=?, opening=?, opening_date=? WHERE id=?",
-        [r.name || a.name, r.kind, bal, Math.abs(bal - a.opening) > 0.005 ? today : a.od, a.id]);
+      const od = Math.abs(bal - a.opening) > 0.005 ? today : a.od;
+      run("UPDATE accounts SET name=?, kind=?, opening=?, opening_date=?, held_since=? WHERE id=?",
+        [r.name || a.name, r.kind, bal, od, held && held <= od ? held : a.held || null, a.id]);
     } else if (r.name && !names.has(r.name)) {
-      run("INSERT INTO accounts(name, kind, opening, opening_date) VALUES (?,?,?,?)", [r.name, r.kind, bal, today]);
+      run("INSERT INTO accounts(name, kind, opening, opening_date, held_since) VALUES (?,?,?,?,?)", [r.name, r.kind, bal, today, held]);
       names.add(r.name);
     }
   });
-  wzAccs = null;
+  wzAccs = null; wzHeld = "";
 }
 async function wizardNext(step) {
   if (step === 0) setSetting("currency", ($("#wz-cur").value || "").trim());
@@ -907,8 +921,9 @@ async function saveForm() {
   } else {
     const src = form.source.trim();
     if (!src) return toast("اكتب مصدر الدخل (مثال: راتب)", true);
-    if (form.id) run("UPDATE income SET date=?, amount=?, source=?, note=?, account_id=? WHERE id=?", [form.date, amount, src, note, form.acc, form.id]);
-    else run("INSERT INTO income(date, amount, source, note, account_id) VALUES (?,?,?,?,?)", [form.date, amount, src, note, form.acc]);
+    const zk = form.zk === "profit" ? "profit" : "new";
+    if (form.id) run("UPDATE income SET date=?, amount=?, source=?, note=?, account_id=?, zakat_kind=? WHERE id=?", [form.date, amount, src, note, form.acc, zk, form.id]);
+    else run("INSERT INTO income(date, amount, source, note, account_id, zakat_kind) VALUES (?,?,?,?,?,?)", [form.date, amount, src, note, form.acc, zk]);
   }
   setSetting("mobile_last_acc", form.acc);
   await persist();
@@ -946,14 +961,14 @@ function openEdit(kind, id) {
     const [d, amt, cid, sid, nec, note, exc, acc, pid] = q1("SELECT date, amount, category_id, sub_id, necessary, note, exceptional, account_id, project_id FROM expenses WHERE id=?", [id]);
     openAdd("exp", { id, date: d, amount: String(amt), cat: cid, sub: sid, nec, note: note || "", exc, acc: acc || defaultAccount(), proj: pid || null });
   } else {
-    const [d, amt, src, note, acc] = q1("SELECT date, amount, source, note, account_id FROM income WHERE id=?", [id]);
-    openAdd("inc", { id, date: d, amount: String(amt), source: src, note: note || "", acc: acc || defaultAccount() });
+    const [d, amt, src, note, acc, zk] = q1("SELECT date, amount, source, note, account_id, zakat_kind FROM income WHERE id=?", [id]);
+    openAdd("inc", { id, date: d, amount: String(amt), source: src, note: note || "", acc: acc || defaultAccount(), zk: zk || "new" });
   }
 }
 
 /* ---------- الحسابات */
 function openAccount(id) {
-  const a = id ? accounts().find(x => x.id === id) : { name: "", kind: "cash", opening: 0, od: todayISO() };
+  const a = id ? accounts().find(x => x.id === id) : { name: "", kind: "cash", opening: 0, od: todayISO(), held: "" };
   sheet(`${sheetHead(id ? "تعديل الحساب" : "حساب جديد")}
     <div class="lbl">الاسم</div><input id="a-name" value="${esc(a.name)}" placeholder="مثال: البنك" style="width:100%">
     <div class="lbl">النوع</div><select id="a-kind" style="width:100%">${Object.entries(ACCOUNT_KINDS).map(([k, l]) =>
@@ -961,6 +976,8 @@ function openAccount(id) {
     <div class="two"><div><div class="lbl">الرصيد الافتتاحي</div><input id="a-open" inputmode="decimal" value="${a.opening || ""}" placeholder="0"></div>
       <div><div class="lbl">بتاريخ</div><input id="a-date" type="date" value="${a.od}"></div></div>
     <p class="muted">الرصيد الافتتاحي: المبلغ الذي كان في الحساب في ذلك التاريخ. تُحسب بعده كل العمليات المسجلة على الحساب.</p>
+    <div class="lbl">للزكاة: منذ متى تملك هذا الرصيد؟ (تاريخ تقريبي)</div><input id="a-held" type="date" value="${a.held || ""}" style="width:100%">
+    <p class="muted" style="font-size:12px">يبدأ منه حول الرصيد الافتتاحي. اتركه فارغاً إن لم يكن فيه رصيد.</p>
     <button class="btn primary" data-act="acc-save" data-id="${id || ""}">حفظ</button>`);
 }
 async function saveAccount(id) {
@@ -970,9 +987,11 @@ async function saveAccount(id) {
   opening = opening ? parseFloat(opening.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[,،\s]/g, "").replace("٫", ".")) : 0;
   if (!isFinite(opening)) return toast("أدخل رقماً صحيحاً للرصيد", true);
   const od = $("#a-date").value || todayISO(), kind = $("#a-kind").value;
+  let held = $("#a-held").value || null;
+  if (held && held > od) return toast("تاريخ التملك يكون قبل تاريخ الرصيد الافتتاحي أو في يومه", true);
   try {
-    if (id) run("UPDATE accounts SET name=?, kind=?, opening=?, opening_date=? WHERE id=?", [name, kind, opening, od, id]);
-    else run("INSERT INTO accounts(name, kind, opening, opening_date) VALUES (?,?,?,?)", [name, kind, opening, od]);
+    if (id) run("UPDATE accounts SET name=?, kind=?, opening=?, opening_date=?, held_since=? WHERE id=?", [name, kind, opening, od, held, id]);
+    else run("INSERT INTO accounts(name, kind, opening, opening_date, held_since) VALUES (?,?,?,?,?)", [name, kind, opening, od, held]);
   } catch (e) { return toast("يوجد حساب بهذا الاسم", true); }
   await persist(); closeSheet(); render(); toast("تم حفظ الحساب ✓");
 }
@@ -1109,6 +1128,7 @@ document.addEventListener("click", async e => {
     case "f-sub": readForm(); form.sub = b.dataset.id ? +b.dataset.id : null; drawForm(); break;
     case "f-nec": readForm(); form.nec = +b.dataset.v; drawForm(); break;
     case "f-src": $("#f-source").value = b.dataset.v; break;
+    case "f-zk": readForm(); form.zk = b.dataset.v; drawForm(); break;
     case "fav": await addFavorite(+b.dataset.i); break;
     case "undo-fav":
       if (state.lastFav) {

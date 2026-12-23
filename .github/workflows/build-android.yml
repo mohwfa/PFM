@@ -12,6 +12,8 @@ on:
       - "index.html"
       - "app.js"
       - "features.js"
+      - "zakat.js"
+      - "tests/**"
       - "style.css"
       - "sql-wasm.*"
       - "icons/**"
@@ -43,11 +45,14 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: اختبارات حاسبة الزكاة
+        run: node tests/zakat.test.js
+
       - name: نسخ ملفات التطبيق إلى داخل حزمة أندرويد
         run: |
           W=android/app/src/main/assets/www
           mkdir -p $W
-          cp index.html app.js features.js style.css sql-wasm.js sql-wasm.wasm manifest.webmanifest $W/
+          cp index.html app.js zakat.js features.js style.css sql-wasm.js sql-wasm.wasm manifest.webmanifest $W/
           cp -r icons $W/
           ls -la $W
 
