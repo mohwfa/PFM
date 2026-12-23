@@ -132,6 +132,7 @@ jobs:
           heap-size: 512M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
+            adb shell pm disable-user --user 0 com.google.android.gms || true
             adb install -r out/PFM-Android-debug.apk
             node android/test/smoke.js
 
