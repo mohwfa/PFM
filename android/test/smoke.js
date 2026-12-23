@@ -172,7 +172,7 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   const makeBundle = (v, appJs) => {
     const d = path.join(OUT, "bundle-" + v), zip = path.join(OUT, `web-${v}.zip`);
     fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d, { recursive: true });
-    for (const f of ["index.html", "app.js", "features.js", "style.css", "sql-wasm.js", "sql-wasm.wasm", "manifest.webmanifest"])
+    for (const f of ["index.html", "app.js", "zakat.js", "features.js", "style.css", "sql-wasm.js", "sql-wasm.wasm", "manifest.webmanifest"])
       fs.copyFileSync(path.join(ROOT, f), path.join(d, f));
     fs.cpSync(path.join(ROOT, "icons"), path.join(d, "icons"), { recursive: true });
     fs.writeFileSync(path.join(d, "app.js"), appJs(fs.readFileSync(path.join(d, "app.js"), "utf8")));
