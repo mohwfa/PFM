@@ -229,7 +229,9 @@ const check = (name, ok, extra = "") => { results.push({ name, ok }); console.lo
   check("تطبيق التحديث فوراً مع بقاء البيانات", await page.evaluate(() => AndroidApp.webVersion() === 900000 && val("SELECT COUNT(*) FROM expenses") === 1),
     JSON.stringify(await page.evaluate(() => [AndroidApp.webVersion(), val("SELECT COUNT(*) FROM expenses")])));
   page = await launch();
-  check("التحديث باقٍ بعد إعادة التشغيل", await page.evaluate(() => window.PFM_WEB_TEST === 1 && AndroidApp.webVersion() === 900000));
+  await page.waitForFunction(() => window.PFM_WEB_TEST === 1 && AndroidApp.webVersion() === 900000, null, { timeout: 20000 }).catch(() => { });
+  check("التحديث باقٍ بعد إعادة التشغيل", await page.evaluate(() => window.PFM_WEB_TEST === 1 && AndroidApp.webVersion() === 900000),
+    JSON.stringify(await page.evaluate(() => [window.PFM_WEB_TEST || 0, AndroidApp.webVersion(), location.href])));
   await shot("15_updated");
   // نسخة معطوبة: يجب أن يعود التطبيق تلقائياً إلى النسخة المدمجة ولا يعيد تنزيلها
   latest = 900001;
