@@ -149,9 +149,13 @@ jobs:
           if (-not $done) { throw "لم يُثبَّت التحديث بعد الإغلاق (version.txt = $(Get-Content $ver.FullName -Raw))" }
           "ثُبّت التحديث بعد الإغلاق: version.txt = ${{ github.run_number }}"
           if (Get-Process -Name PersonalFinance -ErrorAction SilentlyContinue) { throw "أُعيد فتح البرنامج رغم أن التحديث كان عند الإغلاق" }
-          $backups = Get-ChildItem (Join-Path $env:USERPROFILE "expenses_backups") -Filter *.db -ErrorAction SilentlyContinue
+          $bkdir = Join-Path $env:USERPROFILE "expenses_backups"
+          $backups = Get-ChildItem $bkdir -Filter "backup_*.db" -ErrorAction SilentlyContinue
           if (-not $backups) { throw "لم تُحفظ نسخة احتياطية قبل التحديث" }
           "نسخة احتياطية قبل التحديث: $($backups[0].Name)"
+          $daily = Get-ChildItem $bkdir -Filter "daily_*.db" -ErrorAction SilentlyContinue
+          if (-not $daily) { throw "لم تُحفظ النسخة الاحتياطية اليومية عند الإغلاق" }
+          "نسخة يومية عند الإغلاق: $($daily[0].Name)"
 
           # ---- «حدّث الآن»: التثبيت الصامت مع RELAUNCH=1 يعيد فتح البرنامج
           # ‏-Wait في PowerShell ينتظر العمليات الفرعية أيضاً (والبرنامج المُعاد فتحه لا ينتهي)، فننتظر ملف التثبيت وحده
