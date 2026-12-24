@@ -1016,6 +1016,10 @@ class ExpensesApp(tk.Tk):
         self.destroy()
 
     def on_close(self):
+        try:
+            self.db.daily_backup()   # نسخة احتياطية تلقائية مرة في اليوم
+        except Exception:
+            pass   # لا يمنع فشلُ النسخ إغلاقَ البرنامج، ويظهر التنبيه في الرئيسية عند التشغيل القادم
         if self.update_ready and os.path.exists(self.update_ready[1]):
             self.apply_update(relaunch=False)   # تثبيت صامت بعد الإغلاق، دون إعادة الفتح
         else:
@@ -1366,6 +1370,8 @@ class ExpensesApp(tk.Tk):
         if not any(a[3] for a in self.db.accounts()):
             alerts.append(("warn", "💰 سجّل الرصيد الافتتاحي لحساباتك (أموالي ← الحسابات والأرصدة) — "
                                    "لا تسجّله دخلاً، حتى لا يتضخم دخلك في التقارير"))
+        if self.db.get_setting("auto_backup_error"):
+            alerts.append(("warn", "💾 تعذّر الوصول إلى مجلد النسخ الاحتياطية الذي اخترته، فحُفظت النسخة في المجلد الافتراضي"))
         last_bk = self.db.get_setting("last_backup")
         if self.db.counts()["expenses"] > 20 and (not last_bk or last_bk < (today - timedelta(days=30)).isoformat()):
             alerts.append(("muted", "💾 لم تحفظ نسخة احتياطية منذ أكثر من شهر (الإعدادات ← النسخ الاحتياطي)"))
@@ -4087,6 +4093,24 @@ class ExpensesApp(tk.Tk):
         ttk.Label(bk, text="«الدمج» يضيف إلى بياناتك ما سجّلته على الهاتف دون أن يحذف شيئاً، "
                            "أما «الاستعادة» فتستبدل بياناتك كلها بمحتوى النسخة.", style="Muted.TLabel",
                   anchor="e", wraplength=wrap, justify="right").pack(fill="x", pady=(px(8), 0))
+        ttk.Separator(bk).pack(fill="x", pady=(px(10), px(8)))
+        self.v_autobk = tk.IntVar(value=1)
+        ttk.Checkbutton(bk, text="نسخة احتياطية تلقائية كل يوم عند إغلاق البرنامج (تُحفظ آخر 7 نسخ)",
+                        variable=self.v_autobk, style="Card.TCheckbutton",
+                        command=self.toggle_auto_backup).pack(anchor="e")
+        self.lbl_bk_folder = ttk.Label(bk, style="Muted.TLabel", anchor="e", justify="right", wraplength=wrap)
+        self.lbl_bk_folder.pack(fill="x", pady=(px(4), px(4)))
+        row3 = ttk.Frame(bk, style="Inner.TFrame")
+        row3.pack(anchor="e")
+        ttk.Button(row3, text="اختيار مجلد…", style="Small.TButton",
+                   command=self.choose_backup_folder).pack(side="right")
+        self.btn_bk_default = ttk.Button(row3, text="المجلد الافتراضي", style="Small.TButton",
+                                         command=lambda: self.set_backup_folder(""))
+        self.btn_bk_default.pack(side="right", padx=(px(6), 0))
+        ttk.Button(row3, text="فتح المجلد", style="Small.TButton",
+                   command=self.open_backup_folder).pack(side="right", padx=(px(6), 0))
+        ttk.Label(bk, text="اختر مجلد OneDrive أو Google Drive أو فلاشة، لتبقى نسخك سليمة حتى لو تعطّل الجهاز.",
+                  style="Muted.TLabel", anchor="e", wraplength=wrap, justify="right").pack(fill="x", pady=(px(4), 0))
 
         dz = ttk.LabelFrame(left, text=" تصفير النظام ")
         dz.pack(fill="x", pady=(px(12), 0))
@@ -4098,11 +4122,9 @@ class ExpensesApp(tk.Tk):
             ("تصفير النظام بالكامل", "يعيد التطبيق كما كان أول مرة: بدون عمليات، بالتصنيفات والأصناف "
                                      "الافتراضية، وبدون إعدادات أو كلمة مرور.", self.do_factory_reset),
         ):
-            r = ttk.Frame(dz, style="Inner.TFrame")
-            r.pack(fill="x", pady=px(4))
-            ttk.Button(r, text=title, style="DangerFill.TButton", width=0, command=cmd).pack(side="left")
-            ttk.Label(r, text=desc, style="Card.TLabel", anchor="e", wraplength=px(300),
-                      justify="right").pack(side="right", fill="x", expand=True, padx=(0, px(10)))
+            ttk.Label(dz, text=desc, style="Card.TLabel", anchor="e", wraplength=wrap,
+                      justify="right").pack(fill="x", pady=(px(4), px(4)))
+            ttk.Button(dz, text=title, style="DangerFill.TButton", width=0, command=cmd).pack(anchor="e", pady=(0, px(6)))
 
         zk = ttk.LabelFrame(left, text=" تنبيه الزكاة والصدقة ")
         zk.pack(fill="x", pady=(px(12), 0))
@@ -4143,6 +4165,13 @@ class ExpensesApp(tk.Tk):
         self.v_budget.set(f"{self.db.get_budget():g}")
         self.v_theme.set(THEME_LABELS.get(self.db.get_setting("theme") or "auto", THEME_LABELS["auto"]))
         self.v_upd.set(1 if self.db.get_setting("update_check", "1") == "1" else 0)
+        self.v_autobk.set(1 if self.db.get_setting("auto_backup", "1") == "1" else 0)
+        chosen = self.db.get_setting("backup_folder", "")
+        last = self.db.get_setting("last_auto_backup", "")
+        self.lbl_bk_folder.configure(text=f"المجلد: {chosen or self.db.default_backup_folder()}"
+                                          + ("" if chosen else " (الافتراضي)")
+                                          + (f"\nآخر نسخة تلقائية: {last}" if last else ""))
+        self.btn_bk_default.configure(state="normal" if chosen else "disabled")
         b = app_build()
         self.lbl_ver.configure(text=f"إصدار البرنامج: 1.0.{b}" if b else "إصدار البرنامج: نسخة المصدر (غير مبنية)")
         n = self.db.counts()
@@ -4229,6 +4258,33 @@ class ExpensesApp(tk.Tk):
 
     def open_data_folder(self):
         folder = os.path.dirname(self.db.path)
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(folder)
+            else:
+                webbrowser.open(Path(folder).as_uri())
+        except OSError:
+            messagebox.showinfo(APP_TITLE, folder)
+
+    def toggle_auto_backup(self):
+        self.db.set_setting("auto_backup", "1" if self.v_autobk.get() else "0")
+        self.toast("النسخ الاحتياطي التلقائي مفعّل" if self.v_autobk.get() else "أُوقف النسخ الاحتياطي التلقائي")
+
+    def choose_backup_folder(self):
+        folder = filedialog.askdirectory(title="اختر مجلد النسخ الاحتياطية التلقائية")
+        if folder:
+            self.set_backup_folder(os.path.normpath(folder))
+
+    def set_backup_folder(self, folder):
+        self.db.set_setting("backup_folder", folder)
+        self.db.set_setting("auto_backup_error", "")
+        self.db.set_setting("last_auto_backup", "")   # تُحفظ أول نسخة في المجلد الجديد عند الإغلاق القادم
+        self.refresh_settings()
+        self.toast("ستُحفظ النسخ التلقائية في المجلد الذي اخترته" if folder else "عاد الحفظ إلى المجلد الافتراضي")
+
+    def open_backup_folder(self):
+        folder = self.db.get_setting("backup_folder", "") or self.db.default_backup_folder()
+        os.makedirs(folder, exist_ok=True)
         try:
             if sys.platform.startswith("win"):
                 os.startfile(folder)

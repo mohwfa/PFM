@@ -1643,8 +1643,11 @@ class Database:
             self.conn.backup(dst)
         dst.close()
 
+    def default_backup_folder(self):
+        return os.path.join(os.path.dirname(self.path), "expenses_backups")
+
     def auto_backup(self):
-        folder = os.path.join(os.path.dirname(self.path), "expenses_backups")
+        folder = self.default_backup_folder()
         os.makedirs(folder, exist_ok=True)
         base = os.path.join(folder, f"backup_{datetime.now():%Y-%m-%d_%H-%M-%S}")
         path, n = base + ".db", 1
@@ -1653,6 +1656,43 @@ class Database:
             path = f"{base}_{n}.db"
         self.backup_to(path)
         return path
+
+    DAILY_KEEP = 7
+
+    def daily_backup(self, today=None):
+        """نسخة تلقائية مرة في اليوم (تُستدعى عند إغلاق البرنامج)، ويُحتفظ بآخر 7 نسخ يومية.
+        تُحفظ في المجلد الذي اختاره المستخدم (OneDrive أو فلاشة...)، فإن تعذّر ففي المجلد الافتراضي.
+        تعيد (المسار، رسالة الخطأ) أو None إذا لم يحن وقتها أو كانت معطّلة."""
+        today = (today or date.today()).isoformat()
+        if self.get_setting("auto_backup", "1") != "1" or self.get_setting("last_auto_backup") == today:
+            return None
+        chosen = self.get_setting("backup_folder", "")
+        error = ""
+        for folder in ([chosen] if chosen else []) + [self.default_backup_folder()]:
+            try:
+                os.makedirs(folder, exist_ok=True)
+                path = os.path.join(folder, f"daily_{today}.db")
+                self.backup_to(path + ".part")
+                os.replace(path + ".part", path)
+            except (OSError, sqlite3.Error) as e:
+                error = error or f"{folder}: {e}"
+                try:
+                    os.remove(os.path.join(folder, f"daily_{today}.db.part"))
+                except OSError:
+                    pass
+                continue
+            old = sorted(f for f in os.listdir(folder) if re.fullmatch(r"daily_\d{4}-\d{2}-\d{2}\.db", f))
+            for f in old[:-self.DAILY_KEEP]:
+                try:
+                    os.remove(os.path.join(folder, f))
+                except OSError:
+                    pass
+            self.set_setting("last_auto_backup", today)
+            self.set_setting("last_backup", today)
+            self.set_setting("auto_backup_error", error if folder != chosen else "")
+            return path, error
+        self.set_setting("auto_backup_error", error)
+        return None, error
 
     def restore_from(self, path):
         src = sqlite3.connect(path)
